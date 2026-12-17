@@ -165,6 +165,10 @@ async fn download_bytes(
         return Err(format!("Server returned {} for {label}", resp.status()));
     }
     let total = resp.content_length().unwrap_or(0);
+    let throttle_ms: u64 = std::env::var("OT_THROTTLE_MS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0);
     let mut buf = Vec::new();
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
@@ -173,6 +177,9 @@ async fn download_bytes(
         if total > 0 {
             let frac = (buf.len() as f64 / total as f64).min(1.0);
             emit_progress(app, base_pct + span_pct * frac, format!("Downloading {label}..."));
+        }
+        if throttle_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(throttle_ms)).await;
         }
     }
     Ok(buf)
@@ -359,7 +366,36 @@ async fn auth_set_recovery(
     Ok(())
 }
 
+fn local_dev_client() -> Option<(PathBuf, PathBuf)> {
+    let src = std::env::var("OT_LOCAL_SRC_DIR").ok()?;
+    let src_dir = PathBuf::from(src.trim());
+    if !src_dir.is_dir() {
+        return None;
+    }
+    let py = std::env::var("OT_LOCAL_PYTHON")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let venv_py = if cfg!(target_os = "windows") {
+                src_dir.join(".venv").join("Scripts").join("python.exe")
+            } else {
+                src_dir.join(".venv").join("bin").join("python")
+            };
+            if venv_py.is_file() {
+                venv_py
+            } else {
+                PathBuf::from("python3")
+            }
+        });
+    Some((src_dir, py))
+}
+
 async fn ensure_native_client(app: &AppHandle, cfg: &LauncherConfig) -> Result<(), String> {
+    if local_dev_client().is_some() {
+        emit_progress(app, 42.0, "Using local Python client (dev mode)...");
+        return Ok(());
+    }
     let client_dir = cfg.data_dir.join("client");
     let exe_path = client_dir.join(client_binary_name());
     let ver_path = client_dir.join("version.txt");
@@ -513,8 +549,9 @@ async fn ensure_installed(app: AppHandle, cfg: State<'_, Arc<LauncherConfig>>) -
 
 #[tauri::command]
 async fn launch_game(cfg: State<'_, Arc<LauncherConfig>>, token: String) -> Result<(), String> {
+    let local_dev = local_dev_client();
     let exe_path = cfg.data_dir.join("client").join(client_binary_name());
-    if !exe_path.is_file() {
+    if local_dev.is_none() && !exe_path.is_file() {
         return Err("Native game client is not installed.".to_string());
     }
     let res_dir = cfg.data_dir.join("resources");
@@ -525,7 +562,13 @@ async fn launch_game(cfg: State<'_, Arc<LauncherConfig>>, token: String) -> Resu
     };
 
     loop {
-        let mut cmd = Command::new(&exe_path);
+        let mut cmd = if let Some((ref src_dir, ref py)) = local_dev {
+            let mut c = Command::new(py);
+            c.current_dir(src_dir).arg("-m").arg("native.main");
+            c
+        } else {
+            Command::new(&exe_path)
+        };
         cmd.arg("--server")
             .arg(&cfg.server_url)
             .arg("--token")

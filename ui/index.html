@@ -9,11 +9,10 @@
 <body>
   <div id="launcher" class="state-login">
     <!-- Install background movie (shown during initial download/extraction) -->
-    <video id="install-video" src="assets/video/installer_movie.mp4" loop muted playsinline preload="none"></video>
+    <video id="install-video" src="assets/video/installer_movie.mp4" loop playsinline preload="auto"></video>
 
     <!-- Main skinned backgrounds -->
     <div id="bg-layer" data-tauri-drag-region></div>
-    <div id="frame-overlay" data-tauri-drag-region></div>
 
     <!-- Top-left window controls -->
     <button id="btn-close" class="img-btn" title="Close" aria-label="Close"></button>
@@ -22,8 +21,15 @@
     <!-- Left news area (intentionally blank for now) -->
     <div id="news-pane"></div>
 
+    <!-- Toontown: Anywhere brand badge matching website -->
+    <div id="tta-brand" data-tauri-drag-region>
+      <img src="tta-logo.png" alt="Toontown: Anywhere" />
+      <div id="tta-brand-text">TOONTOWN:<br>ANYWHERE</div>
+    </div>
+
     <!-- Login controls (right side) -->
     <form id="login-form" autocomplete="off">
+      <div id="login-prompt"></div>
       <input id="input-username" type="text" maxlength="32" placeholder="Username" spellcheck="false" />
       <input id="input-password" type="password" maxlength="64" placeholder="Password" />
       <button id="btn-play" type="submit" class="img-btn" title="Play" aria-label="Play"></button>

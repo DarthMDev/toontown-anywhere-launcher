@@ -40,7 +40,12 @@ function setState(state) {
   root.classList.remove('state-login', 'state-installing', 'state-playing');
   root.classList.add(`state-${state}`);
   if (state === 'installing') {
-    installVideo.play().catch(() => {});
+    installVideo.muted = false;
+    installVideo.volume = 0.7;
+    installVideo.play().catch(() => {
+      installVideo.muted = true;
+      installVideo.play().catch(() => {});
+    });
   } else {
     installVideo.pause();
   }

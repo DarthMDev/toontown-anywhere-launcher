@@ -1,3 +1,10 @@
+@font-face {
+  font-family: "Toon Display";
+  src: url("ToonDisplay.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -29,7 +36,7 @@ html, body {
   width: 750px;
   height: 422px;
   object-fit: cover;
-  z-index: 1;
+  z-index: 4;
   display: none;
   background: #000;
 }
@@ -41,30 +48,20 @@ html, body {
 #bg-layer {
   position: absolute;
   inset: 0;
-  z-index: 2;
-  background-image: url("assets/images/750x500_bg1.png");
+  width: 750px;
+  height: 500px;
+  z-index: 1;
+  background-image: url("assets/images/750x500_bg.png");
   background-size: 750px 500px;
   background-repeat: no-repeat;
 }
 
 #launcher.state-installing #bg-layer {
-  background-image: url("assets/images/750x500_bg2.jpg");
-  opacity: 0.18;
+  background-image: url("assets/images/750x500_bg1.png");
 }
 
 #launcher.state-playing #bg-layer {
   background-image: url("assets/images/750x500_bg3.jpg");
-}
-
-#frame-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  background-image: url("assets/images/TT_launcher_frame.png");
-  background-position: center;
-  background-size: 750px 500px;
-  background-repeat: no-repeat;
-  pointer-events: none;
 }
 
 .img-btn {
@@ -95,7 +92,7 @@ html, body {
 #btn-close:hover { background-image: url("assets/images/buttons_Close_over.png"); }
 
 #btn-minimize {
-  left: 28px;
+  left: 36px;
   top: 0px;
   width: 29px;
   height: 29px;
@@ -114,12 +111,66 @@ html, body {
   pointer-events: none;
 }
 
-/* Login inputs (Cocoa {527, 329, 126x19} -> top=152; {527, 304, 126x17} -> top=179) */
+#tta-brand {
+  position: absolute;
+  left: 412px;
+  top: 8px;
+  width: 318px;
+  height: 112px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-radius: 22px;
+  background: linear-gradient(180deg, #3381e8 0%, #1c55bd 100%);
+  box-shadow: 0 4px 0 rgba(10, 40, 120, 0.35), inset 0 0 0 2.5px rgba(255, 255, 255, 0.4);
+}
+
+#launcher:not(.state-login) #tta-brand {
+  display: none;
+}
+
+#tta-brand img {
+  width: 72px;
+  height: 72px;
+  border-radius: 16px;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+#tta-brand-text {
+  font-family: "Toon Display", "Marker Felt", "Comic Sans MS", sans-serif;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.02;
+  color: #ffd926;
+  -webkit-text-stroke: 5px #1c3f9c;
+  paint-order: stroke fill;
+  text-align: left;
+  pointer-events: none;
+}
+
+/* Login prompt ("Account ID: / Password:") + inputs */
+#login-prompt {
+  position: absolute;
+  left: 404px;
+  top: 147px;
+  width: 114px;
+  height: 64px;
+  z-index: 10;
+  background-image: url("assets/images/LI_PROMPT.png");
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  pointer-events: none;
+}
+
 #input-username,
 #input-password {
   position: absolute;
-  left: 527px;
-  width: 126px;
+  left: 530px;
+  width: 124px;
   z-index: 10;
   border: 1px solid #35589c;
   border-radius: 3px;
@@ -132,18 +183,18 @@ html, body {
   -webkit-user-select: text;
 }
 
-#input-username { top: 152px; height: 21px; }
-#input-password { top: 179px; height: 21px; }
+#input-username { top: 152px; height: 19px; }
+#input-password { top: 179px; height: 19px; }
 
 #launcher.state-installing #login-form,
 #launcher.state-playing #login-form {
   display: none;
 }
 
-/* Play button (Cocoa {665, 292, 89x42} -> top=166) */
+/* Play button */
 #btn-play {
-  left: 658px;
-  top: 160px;
+  left: 660px;
+  top: 154px;
   width: 89px;
   height: 42px;
   background-image: url("assets/images/PLAYU.png");
@@ -152,10 +203,10 @@ html, body {
 #btn-play:active:not(:disabled) { background-image: url("assets/images/PLAYD.png"); }
 #btn-play:disabled { background-image: url("assets/images/PLAYg.png"); }
 
-/* Forgot & Create (Cocoa {494, 285, 107x21} -> top=194; {598, 285, 96x21} -> top=194) */
+/* Forgot & Create */
 #btn-forgot {
   left: 494px;
-  top: 204px;
+  top: 210px;
   width: 107px;
   height: 21px;
   background-image: url("assets/images/FORGOTU.png");
@@ -163,8 +214,8 @@ html, body {
 #btn-forgot:hover { background-image: url("assets/images/FORGOTD.png"); }
 
 #btn-create {
-  left: 598px;
-  top: 204px;
+  left: 606px;
+  top: 210px;
   width: 96px;
   height: 21px;
   background-image: url("assets/images/CREATEPWU.png");
@@ -174,7 +225,7 @@ html, body {
 #login-status {
   position: absolute;
   left: 494px;
-  top: 230px;
+  top: 234px;
   width: 240px;
   z-index: 10;
   color: #ffe875;
@@ -183,46 +234,57 @@ html, body {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
-/* Progress bar (Cocoa {319, 102, 268x12} -> top=386) */
+/* Progress bar & status (exact Window2.nib {319, 386, 268x12} slim Aqua/XP style) */
 #progress-wrap {
   position: absolute;
   left: 319px;
   top: 386px;
   width: 268px;
-  height: 14px;
+  height: 12px;
   z-index: 10;
+  display: none;
+}
+
+#status-text {
+  position: absolute;
+  left: 319px;
+  top: 403px;
+  width: 268px;
+  z-index: 10;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 400;
+  text-align: center;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: none;
+}
+
+#launcher.state-installing #progress-wrap,
+#launcher.state-installing #status-text,
+#launcher.state-playing #progress-wrap,
+#launcher.state-playing #status-text {
+  display: block;
 }
 
 #progress-bar {
   width: 100%;
   height: 12px;
   border-radius: 6px;
-  background: rgba(8, 20, 56, 0.85);
-  border: 1px solid #8ec2ff;
+  background: linear-gradient(180deg, #d8dfe8 0%, #f3f6fa 100%);
+  border: 1px solid #6e85a6;
   overflow: hidden;
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 #progress-fill {
   width: 0%;
   height: 100%;
-  background: linear-gradient(180deg, #8ef56e 0%, #26b820 55%, #178a14 100%);
+  background: linear-gradient(180deg, #74b9ff 0%, #2a7ae2 50%, #1d5ec4 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
   transition: width 0.15s ease-out;
-}
-
-#status-text {
-  position: absolute;
-  left: 319px;
-  top: 404px;
-  width: 268px;
-  z-index: 10;
-  color: #ffffff;
-  font-size: 11px;
-  text-align: center;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* Version labels (Cocoa {625, 51} & {625, 64}) */
