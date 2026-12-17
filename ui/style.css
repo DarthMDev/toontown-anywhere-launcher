@@ -1,0 +1,374 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html, body {
+  width: 750px;
+  height: 500px;
+  overflow: hidden;
+  background: transparent;
+  font-family: "Lucida Grande", "Segoe UI", Arial, sans-serif;
+}
+
+#launcher {
+  position: relative;
+  width: 750px;
+  height: 500px;
+  overflow: hidden;
+  background: #0d2b6b;
+}
+
+#install-video {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 750px;
+  height: 422px;
+  object-fit: cover;
+  z-index: 1;
+  display: none;
+  background: #000;
+}
+
+#launcher.state-installing #install-video {
+  display: block;
+}
+
+#bg-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background-image: url("assets/images/750x500_bg1.png");
+  background-size: 750px 500px;
+  background-repeat: no-repeat;
+}
+
+#launcher.state-installing #bg-layer {
+  background-image: url("assets/images/750x500_bg2.jpg");
+  opacity: 0.18;
+}
+
+#launcher.state-playing #bg-layer {
+  background-image: url("assets/images/750x500_bg3.jpg");
+}
+
+#frame-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background-image: url("assets/images/TT_launcher_frame.png");
+  background-position: center;
+  background-size: 750px 500px;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+.img-btn {
+  position: absolute;
+  z-index: 10;
+  border: none;
+  padding: 0;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  cursor: pointer;
+  outline: none;
+}
+
+.img-btn.disabled,
+.img-btn:disabled {
+  cursor: default;
+}
+
+/* Window controls (Cocoa y=471, h=29 -> top = 500 - 471 - 29 = 0) */
+#btn-close {
+  left: 4px;
+  top: 0px;
+  width: 29px;
+  height: 29px;
+  background-image: url("assets/images/buttons_Close_off.png");
+}
+#btn-close:hover { background-image: url("assets/images/buttons_Close_over.png"); }
+
+#btn-minimize {
+  left: 28px;
+  top: 0px;
+  width: 29px;
+  height: 29px;
+  background-image: url("assets/images/buttons_Minimize_off.png");
+}
+#btn-minimize:hover { background-image: url("assets/images/buttons_Minimize_over.png"); }
+
+/* Left news area (Cocoa {34, 79}, {312, 348} -> top = 73) */
+#news-pane {
+  position: absolute;
+  left: 34px;
+  top: 73px;
+  width: 312px;
+  height: 348px;
+  z-index: 5;
+  pointer-events: none;
+}
+
+/* Login inputs (Cocoa {527, 329, 126x19} -> top=152; {527, 304, 126x17} -> top=179) */
+#input-username,
+#input-password {
+  position: absolute;
+  left: 527px;
+  width: 126px;
+  z-index: 10;
+  border: 1px solid #35589c;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #111;
+  font-size: 12px;
+  padding: 1px 5px;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+#input-username { top: 152px; height: 21px; }
+#input-password { top: 179px; height: 21px; }
+
+#launcher.state-installing #login-form,
+#launcher.state-playing #login-form {
+  display: none;
+}
+
+/* Play button (Cocoa {665, 292, 89x42} -> top=166) */
+#btn-play {
+  left: 658px;
+  top: 160px;
+  width: 89px;
+  height: 42px;
+  background-image: url("assets/images/PLAYU.png");
+}
+#btn-play:hover:not(:disabled) { background-image: url("assets/images/PLAYR.png"); }
+#btn-play:active:not(:disabled) { background-image: url("assets/images/PLAYD.png"); }
+#btn-play:disabled { background-image: url("assets/images/PLAYg.png"); }
+
+/* Forgot & Create (Cocoa {494, 285, 107x21} -> top=194; {598, 285, 96x21} -> top=194) */
+#btn-forgot {
+  left: 494px;
+  top: 204px;
+  width: 107px;
+  height: 21px;
+  background-image: url("assets/images/FORGOTU.png");
+}
+#btn-forgot:hover { background-image: url("assets/images/FORGOTD.png"); }
+
+#btn-create {
+  left: 598px;
+  top: 204px;
+  width: 96px;
+  height: 21px;
+  background-image: url("assets/images/CREATEPWU.png");
+}
+#btn-create:hover { background-image: url("assets/images/CREATEPWD.png"); }
+
+#login-status {
+  position: absolute;
+  left: 494px;
+  top: 230px;
+  width: 240px;
+  z-index: 10;
+  color: #ffe875;
+  font-size: 11px;
+  font-weight: 600;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+/* Progress bar (Cocoa {319, 102, 268x12} -> top=386) */
+#progress-wrap {
+  position: absolute;
+  left: 319px;
+  top: 386px;
+  width: 268px;
+  height: 14px;
+  z-index: 10;
+}
+
+#progress-bar {
+  width: 100%;
+  height: 12px;
+  border-radius: 6px;
+  background: rgba(8, 20, 56, 0.85);
+  border: 1px solid #8ec2ff;
+  overflow: hidden;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+#progress-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(180deg, #8ef56e 0%, #26b820 55%, #178a14 100%);
+  transition: width 0.15s ease-out;
+}
+
+#status-text {
+  position: absolute;
+  left: 319px;
+  top: 404px;
+  width: 268px;
+  z-index: 10;
+  color: #ffffff;
+  font-size: 11px;
+  text-align: center;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Version labels (Cocoa {625, 51} & {625, 64}) */
+#launcher-version,
+#game-version {
+  position: absolute;
+  left: 605px;
+  width: 135px;
+  z-index: 10;
+  color: #d6e8ff;
+  font-size: 10px;
+  text-align: right;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+#launcher-version { top: 420px; }
+#game-version { top: 434px; }
+
+/* Bottom 6-button bar (Cocoa y=-2, h=44 -> top=458) */
+.bottom-btn {
+  top: 457px;
+  width: 126px;
+  height: 44px;
+}
+
+#btn-report-bug {
+  left: 4px;
+  background-image: url("assets/images/REPORTBUGU.png");
+}
+#btn-report-bug:hover { background-image: url("assets/images/REPORTBUGR.png"); }
+#btn-report-bug:active { background-image: url("assets/images/REPORTBUGD.png"); }
+
+#btn-faq {
+  left: 127px;
+  background-image: url("assets/images/FAQU.png");
+}
+#btn-faq:hover { background-image: url("assets/images/FAQR.png"); }
+#btn-faq:active { background-image: url("assets/images/FAQD.png"); }
+
+#btn-homepage {
+  left: 252px;
+  background-image: url("assets/images/HOMEPAGEU.png");
+}
+#btn-homepage:hover { background-image: url("assets/images/HOMEPAGER.png"); }
+#btn-homepage:active { background-image: url("assets/images/HOMEPAGED.png"); }
+
+#btn-top-toons {
+  left: 374px;
+  background-image: url("assets/images/TOPTOONG.png");
+}
+
+#btn-manage-acct {
+  left: 497px;
+  background-image: url("assets/images/MANAGEACCTG.png");
+}
+
+#btn-quit {
+  left: 622px;
+  background-image: url("assets/images/QUITU.png");
+}
+#btn-quit:hover { background-image: url("assets/images/QUITR.png"); }
+#btn-quit:active { background-image: url("assets/images/QUITD.png"); }
+
+/* Modal overlay */
+#modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  background: rgba(6, 16, 44, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#modal-backdrop.hidden {
+  display: none;
+}
+
+#modal-box {
+  width: 380px;
+  background: linear-gradient(180deg, #1b52b8 0%, #0f3278 100%);
+  border: 3px solid #ffe066;
+  border-radius: 12px;
+  padding: 18px 20px;
+  color: #fff;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+}
+
+#modal-title {
+  font-size: 17px;
+  margin-bottom: 6px;
+  color: #ffe875;
+}
+
+#modal-desc {
+  font-size: 12px;
+  color: #dce9ff;
+  margin-bottom: 12px;
+  line-height: 1.4;
+}
+
+#modal-fields label {
+  display: block;
+  font-size: 11px;
+  margin-bottom: 3px;
+  color: #cfe0ff;
+}
+
+#modal-fields input {
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid #8ec2ff;
+  font-size: 12px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+#modal-error {
+  min-height: 16px;
+  font-size: 11px;
+  color: #ffb3b3;
+  margin-bottom: 10px;
+}
+
+#modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+#modal-actions button {
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid #ffe066;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#modal-cancel {
+  background: #23478f;
+  color: #fff;
+}
+
+#modal-submit {
+  background: #ffe066;
+  color: #1a2440;
+}

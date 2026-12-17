@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=750, initial-scale=1.0" />
+  <title>Toontown: Anywhere</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="launcher" class="state-login">
+    <!-- Install background movie (shown during initial download/extraction) -->
+    <video id="install-video" src="assets/video/installer_movie.mp4" loop muted playsinline preload="none"></video>
+
+    <!-- Main skinned backgrounds -->
+    <div id="bg-layer" data-tauri-drag-region></div>
+    <div id="frame-overlay" data-tauri-drag-region></div>
+
+    <!-- Top-left window controls -->
+    <button id="btn-close" class="img-btn" title="Close" aria-label="Close"></button>
+    <button id="btn-minimize" class="img-btn" title="Minimize" aria-label="Minimize"></button>
+
+    <!-- Left news area (intentionally blank for now) -->
+    <div id="news-pane"></div>
+
+    <!-- Login controls (right side) -->
+    <form id="login-form" autocomplete="off">
+      <input id="input-username" type="text" maxlength="32" placeholder="Username" spellcheck="false" />
+      <input id="input-password" type="password" maxlength="64" placeholder="Password" />
+      <button id="btn-play" type="submit" class="img-btn" title="Play" aria-label="Play"></button>
+      <button id="btn-forgot" type="button" class="img-btn" title="Forgot Password" aria-label="Forgot Password"></button>
+      <button id="btn-create" type="button" class="img-btn" title="Create Account" aria-label="Create Account"></button>
+    </form>
+
+    <!-- Signed-in / patching status & progress -->
+    <div id="login-status"></div>
+    <div id="progress-wrap">
+      <div id="progress-bar">
+        <div id="progress-fill"></div>
+      </div>
+    </div>
+    <div id="status-text">Ready to play</div>
+
+    <!-- Version labels -->
+    <div id="launcher-version">Launcher v0.1.0</div>
+    <div id="game-version">Client: checking...</div>
+
+    <!-- Bottom 6-button bar -->
+    <button id="btn-report-bug" class="img-btn bottom-btn" title="Report Bug (Discord)" aria-label="Report Bug"></button>
+    <button id="btn-faq" class="img-btn bottom-btn" title="FAQ" aria-label="FAQ"></button>
+    <button id="btn-homepage" class="img-btn bottom-btn" title="Homepage" aria-label="Homepage"></button>
+    <button id="btn-top-toons" class="img-btn bottom-btn disabled" disabled title="Top Toons (Coming Soon)" aria-label="Top Toons"></button>
+    <button id="btn-manage-acct" class="img-btn bottom-btn disabled" disabled title="Manage Account (Coming Soon)" aria-label="Manage Account"></button>
+    <button id="btn-quit" class="img-btn bottom-btn" title="Quit" aria-label="Quit"></button>
+
+    <!-- Modal overlay for Create Account / Forgot Password / Recovery Setup / Errors -->
+    <div id="modal-backdrop" class="hidden">
+      <div id="modal-box">
+        <h2 id="modal-title"></h2>
+        <p id="modal-desc"></p>
+        <form id="modal-form" autocomplete="off">
+          <div id="modal-fields"></div>
+          <div id="modal-error"></div>
+          <div id="modal-actions">
+            <button id="modal-cancel" type="button">Cancel</button>
+            <button id="modal-submit" type="submit">OK</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

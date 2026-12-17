@@ -1,0 +1,84 @@
+name: Launcher Release (Tauri)
+
+on:
+  push:
+    tags: ['launcher-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            plat: windows
+          - os: ubuntu-22.04
+            plat: linux
+          - os: macos-14
+            plat: macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout private launcher assets
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/toontown-launcher-resources
+          token: ${{ secrets.LAUNCHER_ASSETS_TOKEN }}
+          path: _launcher_resources
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux Tauri dependencies
+        if: matrix.plat == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Stage assets and icons
+        run: |
+          python -m pip install pillow
+          python tools/stage_assets.py --resources-dir _launcher_resources
+
+      - name: Build Tauri bundle
+        run: |
+          npm install --no-audit --no-fund
+          npx tauri build
+
+      - name: Upload launcher bundles (manual runs)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-${{ matrix.plat }}
+          path: |
+            src-tauri/target/release/bundle/**/*.exe
+            src-tauri/target/release/bundle/**/*.msi
+            src-tauri/target/release/bundle/**/*.AppImage
+            src-tauri/target/release/bundle/**/*.deb
+            src-tauri/target/release/bundle/**/*.dmg
+            src-tauri/target/release/bundle/**/*.app
+          retention-days: 7
+
+      - name: Publish to GitHub Release (tag builds)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Toontown: Anywhere Launcher $GITHUB_REF_NAME" --notes "Native Disney-style launcher for Windows, macOS, and Linux." || true
+          shopt -s globstar nullglob
+          files=(src-tauri/target/release/bundle/**/*.{exe,msi,AppImage,deb,dmg})
+          if [ ${#files[@]} -gt 0 ]; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
