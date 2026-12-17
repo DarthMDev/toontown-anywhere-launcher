@@ -18,7 +18,7 @@ jobs:
             plat: windows
           - os: ubuntu-22.04
             plat: linux
-          - os: macos-14
+          - os: macos-latest
             plat: macos
     runs-on: ${{ matrix.os }}
     steps:
@@ -53,6 +53,8 @@ jobs:
           python tools/stage_assets.py --resources-dir _launcher_resources
 
       - name: Build Tauri bundle
+        env:
+          CI: true
         run: |
           npm install --no-audit --no-fund
           npx tauri build
