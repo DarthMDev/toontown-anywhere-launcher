@@ -52,12 +52,26 @@ jobs:
           python -m pip install pillow
           python tools/stage_assets.py --resources-dir _launcher_resources
 
+      - name: Set the version from the tag (tag builds)
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: python tools/set_version.py "${GITHUB_REF_NAME#launcher-v}"
+
+      # Self-update: when the signing key secret exists, the bundles are signed and the updater files (.sig, .app.tar.gz) are produced.
+      # Without the secret the build is exactly as before (no updater files, no latest.json).
       - name: Build Tauri bundle
+        shell: bash
         env:
           CI: true
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           npm install --no-audit --no-fund
-          npx tauri build
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          else
+            npx tauri build
+          fi
 
       - name: Upload launcher bundles (manual runs)
         if: github.ref_type != 'tag'
@@ -71,6 +85,8 @@ jobs:
             src-tauri/target/release/bundle/**/*.deb
             src-tauri/target/release/bundle/**/*.dmg
             src-tauri/target/release/bundle/**/*.app
+            src-tauri/target/release/bundle/**/*.sig
+            src-tauri/target/release/bundle/**/*.app.tar.gz
           retention-days: 7
 
       - name: Publish to GitHub Release (tag builds)
@@ -80,7 +96,19 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Toontown: Anywhere Launcher $GITHUB_REF_NAME" --notes "Native Disney-style launcher for Windows, macOS, and Linux." || true
           shopt -s globstar nullglob
-          files=(src-tauri/target/release/bundle/**/*.{exe,msi,AppImage,deb,dmg})
+          files=(src-tauri/target/release/bundle/**/*.{exe,msi,AppImage,deb,dmg,sig,tar.gz})
           if [ ${#files[@]} -gt 0 ]; then
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           fi
+
+  # After all three builds have uploaded their files: write latest.json (what the launcher's updater reads) into the same release.
+  updater-manifest:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write and upload latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"

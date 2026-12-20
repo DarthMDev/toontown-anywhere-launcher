@@ -34,5 +34,16 @@
     "macOS": {
       "signingIdentity": "-"
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REPLACE_WITH_PUBLIC_KEY (run: npx tauri signer generate; see docs/SELF_UPDATE.md)",
+      "endpoints": [
+        "https://github.com/DarthMDev/toontown-anywhere-launcher/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

@@ -253,7 +253,34 @@ loginForm.addEventListener('submit', (e) => {
   startLoginAndPlay();
 });
 
+// Launcher self-update: ask GitHub's latest.json (through the Tauri updater plugin) whether a newer launcher exists. If so, show the install
+// screen, download and install it, and restart into it. Any failure (no plugin yet, offline, no newer version) just carries on to the sign-in.
+async function updateLauncherIfNeeded() {
+  try {
+    const updater = window.__TAURI__ && window.__TAURI__.updater;
+    const proc = window.__TAURI__ && window.__TAURI__.process;
+    if (!updater || !proc) return;
+    const update = await updater.check();
+    if (!update) return;
+    setState('installing');
+    setProgress(0, `Updating the launcher to v${update.version}...`);
+    let total = 0;
+    let got = 0;
+    await update.downloadAndInstall((ev) => {
+      if (ev.event === 'Started') total = ev.data.contentLength || 0;
+      else if (ev.event === 'Progress') {
+        got += ev.data.chunkLength || 0;
+        if (total) setProgress((got / total) * 100, `Updating the launcher to v${update.version}...`);
+      } else if (ev.event === 'Finished') setProgress(100, 'Restarting...');
+    });
+    await proc.relaunch();
+  } catch (_) {
+    setState('login');
+  }
+}
+
 async function init() {
+  await updateLauncherIfNeeded();
   const savedUser = localStorage.getItem('tta_last_user');
   if (savedUser) {
     userInput.value = savedUser;

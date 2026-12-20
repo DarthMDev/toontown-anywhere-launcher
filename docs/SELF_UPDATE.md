@@ -1,0 +1,27 @@
+# Launcher self-update
+
+The launcher checks `https://github.com/DarthMDev/toontown-anywhere-launcher/releases/latest/download/latest.json` each time it starts.
+If that file names a newer version it downloads the signed installer, installs it and restarts. (The game client already updates itself
+on Play; this is for the launcher program.)
+
+## One-time setup (needs the repo owner)
+
+1. Make a signing key pair (keep the private key secret; the password may be empty):
+   `npx tauri signer generate -w launcher-update.key`
+2. Repository settings > Secrets and variables > Actions: add `TAURI_SIGNING_PRIVATE_KEY` (the whole contents of `launcher-update.key`)
+   and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (if you set one).
+3. Put the public key (contents of `launcher-update.key.pub`) in `src-tauri/tauri.conf.json` as `plugins.updater.pubkey`, replacing the
+   `REPLACE_WITH_PUBLIC_KEY` text. Until this is done the launcher does not register the updater and behaves as before.
+
+## Releasing
+
+Push a tag `launcher-vX.Y.Z`. The workflow sets the version from the tag, builds and signs Windows, Linux and macOS, uploads the installers
+and `.sig` files to the release, and the `updater-manifest` job writes `latest.json` into the same release.
+
+Launchers already installed that have the updater will then update on their next start. Launchers released before the updater existed
+(0.1.0) have to be reinstalled by hand once.
+
+## Not covered yet
+
+* macOS Intel (`darwin-x86_64`): only the Apple Silicon runner is built.
+* Code signing / notarising of the installers (separate from the updater's own signature).
