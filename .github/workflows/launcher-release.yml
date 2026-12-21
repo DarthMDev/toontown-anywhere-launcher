@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write
 
+# A retry of the same tag must not replace assets while another run publishes it.
+concurrency:
+  group: launcher-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     strategy:
@@ -100,8 +105,8 @@ jobs:
           fi
           npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
 
-      - name: Upload launcher bundles (manual runs)
-        if: github.ref_type != 'tag'
+      # Tag builds stage files here too. A failed matrix leaves any published release intact.
+      - name: Upload launcher bundles
         uses: actions/upload-artifact@v4
         with:
           name: launcher-${{ matrix.plat }}
@@ -116,23 +121,7 @@ jobs:
             src-tauri/target/release/bundle/**/*.app.tar.gz
           retention-days: 7
 
-      # The release is kept as a DRAFT while the three builds upload, and only the updater-manifest job below makes it public once
-      # latest.json is in it. A failed or half-finished run therefore never becomes GitHub's "latest" release, and a re-run of the same
-      # tag turns the release back into a draft first, so installed launchers are never offered files that are being replaced.
-      - name: Upload to the draft GitHub Release (tag builds)
-        if: github.ref_type == 'tag'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Toontown: Anywhere Launcher $GITHUB_REF_NAME" --notes "Native Disney-style launcher for Windows, macOS, and Linux." || gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=true
-          shopt -s globstar nullglob
-          files=(src-tauri/target/release/bundle/**/*.{exe,msi,AppImage,deb,dmg,sig,tar.gz})
-          if [ ${#files[@]} -gt 0 ]; then
-            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
-          fi
-
-  # After all three builds have uploaded their files: write latest.json (what the launcher's updater reads) into the same release.
+  # Only after all three builds have staged their files: replace the draft assets, write latest.json and publish.
   updater-manifest:
     needs: build
     if: github.ref_type == 'tag'
@@ -151,13 +140,33 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@v4
+      - name: Download staged launcher bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: launcher-*
+          merge-multiple: true
+          path: release-bundles
+      # A retry still drafts the release during replacement, but only after every build has succeeded.
+      - name: Upload to the draft GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Toontown: Anywhere Launcher $GITHUB_REF_NAME" --notes "Native Disney-style launcher for Windows, macOS, and Linux." || gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=true
+          files=()
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              *.exe|*.msi|*.AppImage|*.deb|*.dmg|*.sig|*.tar.gz) files+=("$file") ;;
+            esac
+          done < <(find release-bundles -type f -print0)
+          if [ ${#files[@]} -gt 0 ]; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
       - name: Write latest.json and publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          rc=0
-          python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --require-all-platforms || rc=$?
-          if [ "$rc" = 0 ]; then
+          publish_stable_release() {
             # Only make this release "latest" when it is at least as new as the current latest one, so rebuilding an older tag
             # never moves the update channel backwards. --prerelease=false clears an earlier unsigned-run prerelease flag.
             this="${GITHUB_REF_NAME#launcher-v}"
@@ -178,10 +187,15 @@ jobs:
               echo "launcher-v$current is newer than $GITHUB_REF_NAME: publishing it without making it the latest release."
               gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest=false
             fi
+          }
+          rc=0
+          python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --require-all-platforms || rc=$?
+          if [ "$rc" = 0 ]; then
+            publish_stable_release
           elif [ "$rc" = 3 ]; then
             if grep -q 'REPLACE_WITH_PUBLIC_KEY' src-tauri/tauri.conf.json; then
               echo "Self-update is not set up yet (placeholder public key): publishing the release as before."
-              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false
+              publish_stable_release
             else
               # Updater is on but nothing was signed: a prerelease is never GitHub's "latest", so the previous complete latest.json keeps working.
               gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
