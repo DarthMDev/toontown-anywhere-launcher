@@ -31,6 +31,7 @@ parser.add_argument("--publication-notes", type=Path)
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--check-unsigned-bootstrap", action="store_true")
 mode.add_argument("--remember-published-manifest", action="store_true")
+mode.add_argument("--prepare-draft", action="store_true")
 mode.add_argument("--remove-bootstrap-manifest", action="store_true")
 args = parser.parse_args()
 repo, tag = args.repo, args.tag
@@ -65,7 +66,7 @@ if args.check_unsigned_bootstrap:
     require_unsigned_bootstrap(releases)
     sys.exit(0)
 matches = [r for r in releases if r["tag_name"] == tag]
-if args.remember_published_manifest:
+if args.remember_published_manifest or args.prepare_draft:
     if len(matches) > 1:
         sys.exit("ambiguous release for " + tag)
     if matches:
@@ -74,6 +75,16 @@ if args.remember_published_manifest:
             # Record a legacy public offer before the workflow changes it to a draft.
             gh("api", "--method", "PATCH", "repos/%s/releases/%d" % (repo, release["id"]),
                "--raw-field", "body=" + enrolled_notes(release))
+        if args.prepare_draft:
+            gh("api", "--method", "PATCH", "repos/%s/releases/%d" % (repo, release["id"]),
+               "--field", "draft=true")
+    elif args.prepare_draft:
+        # GitHub permits another draft for an already-published tag. Do not
+        # use a failed create as the test for whether the release exists.
+        gh("api", "--method", "POST", "repos/%s/releases" % repo,
+           "--raw-field", "tag_name=" + tag, "--field", "draft=true",
+           "--raw-field", "name=Toontown: Anywhere Launcher " + tag,
+           "--raw-field", "body=Native Disney-style launcher for Windows, macOS, and Linux.")
     sys.exit(0)
 if len(matches) != 1:
     sys.exit("expected exactly one release for %s, found %d" % (tag, len(matches)))

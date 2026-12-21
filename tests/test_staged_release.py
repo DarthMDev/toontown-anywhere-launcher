@@ -23,25 +23,31 @@ with open('calls.jsonl', 'a') as log:
 inventory = Path('releases.json')
 pages = json.loads(inventory.read_text())
 releases = [r for page in pages for r in page]
-if args[:2] == ['release', 'create'] and os.environ.get('EXISTING_RELEASE'):
-    sys.exit(1)
 if args[:2] == ['release', 'upload'] and os.environ.get('UPLOAD_FAILURE'):
     sys.exit(1)
 if args[:1] == ['api']:
     if '--method' in args:
         method, endpoint = args[2:4]
-        identifier = int(endpoint.rsplit('/', 1)[1])
+        fields = dict(value.split('=', 1) for value in args[5::2])
+        if method == 'POST':
+            releases.append(dict(id=2, assets=[], **fields))
+            pages = [releases]
+        else:
+            identifier = int(endpoint.rsplit('/', 1)[1])
         if method == 'PATCH':
             if os.environ.get('PATCH_FAILURE'):
                 sys.exit(1)
-            next(r for r in releases if r['id'] == identifier)['body'] = args[-1].split('=', 1)[1]
+            next(r for r in releases if r['id'] == identifier).update(fields)
         elif method == 'DELETE':
             if os.environ.get('DELETE_FAILURE'):
                 sys.exit(1)
             for release in releases:
                 release['assets'] = [a for a in release['assets'] if a['id'] != identifier]
-        else:
+        elif method != 'POST':
             raise AssertionError(args)
+        for release in releases:
+            if release.get('draft') in ('true', 'false'):
+                release['draft'] = release['draft'] == 'true'
         inventory.write_text(json.dumps(pages))
         sys.exit(0)
     if '--slurp' in args:
@@ -57,6 +63,10 @@ if args[:1] == ['api']:
         print('HTTP ' + status, file=sys.stderr)
         sys.exit(1)
     print(os.environ.get('LATEST_TAG', 'launcher-v0.1.0'))
+elif args[:2] == ['release', 'create']:
+    # GitHub allows a second draft even when this tag already has a release.
+    releases.append(dict(id=max(r['id'] for r in releases) + 1, tag_name=args[2], draft=True, body='', assets=[]))
+    inventory.write_text(json.dumps([releases]))
 elif args[:2] == ['release', 'edit']:
     release = next(r for r in releases if r['tag_name'] == args[2])
     if '--draft=true' in args:
@@ -71,7 +81,7 @@ elif args[:2] == ['release', 'edit']:
 
 @unittest.skipUnless(shutil.which("bash"), "release upload step requires Bash")
 class StagedReleaseTests(unittest.TestCase):
-    def upload(self, existing=False, fail_upload=False, placeholder=False, enrolled=False, prior_draft=False, fail_lookup=False, ever_published=False, fail_record=False, return_history=False):
+    def upload(self, existing=False, fail_upload=False, placeholder=False, enrolled=False, prior_draft=False, fail_lookup=False, ever_published=False, fail_record=False, return_history=False, duplicate=False):
         with tempfile.TemporaryDirectory(prefix="staged-release-") as temp:
             root = Path(temp)
             gh = root / "gh"
@@ -85,7 +95,10 @@ class StagedReleaseTests(unittest.TestCase):
             previous = {"id": 1, "tag_name": "launcher-v0.2.0" if existing else "launcher-v0.1.0", "draft": prior_draft,
                         "body": ENROLLED if ever_published else "Earlier notes",
                         "assets": [{"name": "latest.json", "id": 10}] if enrolled else []}
-            (root / "releases.json").write_text(json.dumps([[], [previous]]))
+            history = [previous]
+            if duplicate:
+                history.append(dict(previous, id=99, draft=True, assets=[]))
+            (root / "releases.json").write_text(json.dumps([[], history]))
             names = [
                 "nsis/Launcher 0.2.0-setup.exe",
                 "appimage/Launcher 0.2.0.AppImage",
@@ -118,18 +131,30 @@ class StagedReleaseTests(unittest.TestCase):
     def test_staged_platform_bundles_and_signatures_are_uploaded_together(self):
         code, calls, files = self.upload()
         self.assertEqual(code, 0)
-        creation = next(call for call in calls if call[:2] == ["release", "create"])
-        self.assertIn("--draft", creation)
+        creation = next(call for call in calls if call[:3] == ["api", "--method", "POST"])
+        self.assertIn("draft=true", creation)
         upload = next(call for call in calls if call[:2] == ["release", "upload"])
         self.assertTrue(all(name in upload for name in files))
         self.assertIn("--clobber", upload)
 
     def test_existing_tag_can_still_be_drafted_and_rebuilt(self):
-        code, calls, _ = self.upload(existing=True)
+        code, calls, _, history = self.upload(existing=True, return_history=True)
         self.assertEqual(code, 0)
-        replacement = next(call for call in calls if call[:2] == ["release", "edit"])
-        self.assertIn("--draft=true", replacement)
+        replacement = next(call for call in calls if call[:3] == ["api", "--method", "PATCH"])
+        self.assertIn("draft=true", replacement)
+        self.assertFalse(any(call[:3] == ["api", "--method", "POST"] or call[:2] == ["release", "create"] for call in calls))
+        self.assertEqual(len([r for page in history for r in page if r['tag_name'] == 'launcher-v0.2.0']), 1)
         self.assertTrue(any(call[:2] == ["release", "upload"] for call in calls))
+
+    def test_existing_draft_is_reused_without_another_creation(self):
+        code, calls, _ = self.upload(existing=True, prior_draft=True)
+        self.assertEqual(code, 0)
+        self.assertFalse(any(call[:3] == ["api", "--method", "POST"] or call[:2] == ["release", "create"] for call in calls))
+
+    def test_ambiguous_releases_stop_before_mutation(self):
+        code, calls, _ = self.upload(existing=True, duplicate=True)
+        self.assertNotEqual(code, 0)
+        self.assertTrue(all(call[0] == "api" and "--method" not in call for call in calls))
 
     def test_upload_failure_stops_the_step(self):
         code, _, _ = self.upload(fail_upload=True)
@@ -152,7 +177,7 @@ class StagedReleaseTests(unittest.TestCase):
         code, calls, _ = self.upload(existing=True, placeholder=True, enrolled=True, prior_draft=True)
         self.assertEqual(code, 0)
         self.assertTrue(any(call[:2] == ["release", "upload"] for call in calls))
-        self.assertFalse(any(call[:3] == ["api", "--method", "PATCH"] for call in calls))
+        self.assertFalse(any(any(value.startswith("body=") for value in call) for call in calls))
 
     def test_bootstrap_lookup_failure_stops_before_mutating_a_release(self):
         code, calls, _ = self.upload(placeholder=True, fail_lookup=True)
@@ -168,7 +193,7 @@ class StagedReleaseTests(unittest.TestCase):
         code, calls, _, history = self.upload(existing=True, enrolled=True, return_history=True)
         self.assertEqual(code, 0)
         patch = next(i for i, call in enumerate(calls) if call[:3] == ["api", "--method", "PATCH"])
-        redraft = next(i for i, call in enumerate(calls) if "--draft=true" in call)
+        redraft = next(i for i, call in enumerate(calls) if "draft=true" in call)
         self.assertLess(patch, redraft)
         self.assertTrue(history[1][0]["draft"])
         self.assertIn(ENROLLED, history[1][0]["body"])
