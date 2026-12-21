@@ -19,6 +19,7 @@ Push a tag `launcher-vX.Y.Z`. The workflow sets the version from the tag, builds
 and `.sig` files to a **draft** release, and the `updater-manifest` job writes `latest.json` into it and only then publishes the release.
 A failed or half-finished run therefore never becomes the "latest" release. If the updater is on (a real public key) but nothing was
 signed, the release is published as a prerelease (never "latest") and the job fails, so installed launchers keep using the last complete release.
+Only plain `launcher-vX.Y.Z` tags are accepted (no `-rc1` style suffixes). Publishing runs one at a time across all tags, only makes a release "latest" when it is at least as new as the current latest, and stops (re-run the job) if GitHub cannot be asked what the current latest is.
 Before a key is set the release is published as before.
 
 Launchers already installed that have the updater will then update on their next start. Launchers released before the updater existed

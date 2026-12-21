@@ -22,6 +22,14 @@ jobs:
             plat: macos
     runs-on: ${{ matrix.os }}
     steps:
+      - name: Check the tag is a plain X.Y.Z version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          if ! printf '%s' "$GITHUB_REF_NAME" | grep -Eq '^launcher-v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Tag $GITHUB_REF_NAME is not launcher-vMAJOR.MINOR.PATCH. Pre-release suffixes are not supported by the release and updater logic."
+            exit 1
+          fi
       - uses: actions/checkout@v4
 
       - name: Checkout private launcher assets
@@ -129,7 +137,19 @@ jobs:
     needs: build
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    # One publish at a time across ALL tags, so two releases finishing together cannot both compare against a stale "latest".
+    concurrency:
+      group: launcher-release-publish
+      cancel-in-progress: false
     steps:
+      - name: Check the tag is a plain X.Y.Z version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          if ! printf '%s' "$GITHUB_REF_NAME" | grep -Eq '^launcher-v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Tag $GITHUB_REF_NAME is not launcher-vMAJOR.MINOR.PATCH. Pre-release suffixes are not supported by the release and updater logic."
+            exit 1
+          fi
       - uses: actions/checkout@v4
       - name: Write latest.json and publish the release
         env:
@@ -141,8 +161,17 @@ jobs:
             # Only make this release "latest" when it is at least as new as the current latest one, so rebuilding an older tag
             # never moves the update channel backwards. --prerelease=false clears an earlier unsigned-run prerelease flag.
             this="${GITHUB_REF_NAME#launcher-v}"
-            current="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)"
-            current="${current#launcher-v}"
+            # A confirmed 404 means there is no published release yet; any other failure (network, API) stops the run
+            # instead of letting an empty answer make an older tag the latest release.
+            if current="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/tmp/latest.err)"; then
+              current="${current#launcher-v}"
+            elif grep -q 'HTTP 404' /tmp/latest.err; then
+              current=""
+            else
+              cat /tmp/latest.err
+              echo "::error::Could not read the current latest release; stopping so an older tag is not made the latest by mistake. Re-run this job."
+              exit 1
+            fi
             if [ -z "$current" ] || [ "$(printf '%s\n%s\n' "$current" "$this" | sort -V | tail -n 1)" = "$this" ]; then
               gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
             else
