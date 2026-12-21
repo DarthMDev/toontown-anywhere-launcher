@@ -157,6 +157,7 @@ jobs:
           if grep -q 'REPLACE_WITH_PUBLIC_KEY' src-tauri/tauri.conf.json; then
             python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --check-unsigned-bootstrap
           fi
+          python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --remember-published-manifest
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Toontown: Anywhere Launcher $GITHUB_REF_NAME" --notes "Native Disney-style launcher for Windows, macOS, and Linux." || gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=true
           files=()
           while IFS= read -r -d '' file; do
@@ -172,6 +173,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           publish_stable_release() {
+            notes=()
+            if [ "$rc" = 0 ]; then
+              notes=(--notes-file updater-release-notes.md)
+            fi
             # Only make this release "latest" when it is at least as new as the current latest one, so rebuilding an older tag
             # never moves the update channel backwards. --prerelease=false clears an earlier unsigned-run prerelease flag.
             this="${GITHUB_REF_NAME#launcher-v}"
@@ -187,19 +192,20 @@ jobs:
               exit 1
             fi
             if [ -z "$current" ] || [ "$(printf '%s\n%s\n' "$current" "$this" | sort -V | tail -n 1)" = "$this" ]; then
-              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
+              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false "${notes[@]}" --latest
             else
               echo "launcher-v$current is newer than $GITHUB_REF_NAME: publishing it without making it the latest release."
-              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest=false
+              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false "${notes[@]}" --latest=false
             fi
           }
           rc=0
-          python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --require-all-platforms --artifacts-dir release-bundles || rc=$?
+          python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --require-all-platforms --artifacts-dir release-bundles --publication-notes updater-release-notes.md || rc=$?
           if [ "$rc" = 0 ]; then
             publish_stable_release
           elif [ "$rc" = 3 ]; then
             if grep -q 'REPLACE_WITH_PUBLIC_KEY' src-tauri/tauri.conf.json; then
               echo "Self-update is not set up yet (placeholder public key): publishing the release as before."
+              python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --remove-bootstrap-manifest
               publish_stable_release
             else
               # Updater is on but nothing was signed: a prerelease is never GitHub's "latest", so the previous complete latest.json keeps working.

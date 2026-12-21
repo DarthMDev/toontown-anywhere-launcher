@@ -30,6 +30,8 @@ cannot make a missing current signature appear complete.
 Only plain `launcher-vX.Y.Z` tags are accepted (no `-rc1` style suffixes). Publishing runs one at a time across all tags, only makes a release "latest" when it is at least as new as the current latest, and stops (re-run the job) if GitHub cannot be asked what the current latest is.
 Before the first published updater manifest, a placeholder-key build can still publish without one; it uses the same version guard so an older tag cannot replace a newer latest release.
 After any updater manifest has been published, placeholder-key publication is blocked before changing release assets or draft status.
+Publication records enrollment in a hidden release-notes marker that survives redrafting. Older public offers are marked before a retry
+changes their draft status. Unsigned bootstrap removes any manifest left by a draft that was never published.
 Restore the signing configuration instead of rolling it back to the placeholder: installed launchers still need their update channel.
 
 Launchers already installed that have the updater will then update on their next start. Launchers released before the updater existed
