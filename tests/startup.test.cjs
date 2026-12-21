@@ -15,14 +15,15 @@ function deferred() {
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function launcher({ check, relaunch = async () => {}, plugins = true, storage = {}, login, tokenLogin } = {}) {
+function launcher({ check, relaunch = async () => {}, plugins = true, storage = {}, login, tokenLogin, ensureInstalled, launchGame, serverUrl = 'https://server-a.example' } = {}) {
   const store = new Map(Object.entries(storage));
   const elements = new Map();
+  const focusEvents = [];
   function element(id) {
     if (!elements.has(id)) {
       const classes = new Set(['state-login']);
       elements.set(id, {
-        value: '', textContent: '', innerHTML: '', disabled: false, style: {},
+        id, value: '', textContent: '', innerHTML: '', disabled: false, style: {},
         events: {}, children: [],
         classList: {
           add: (...names) => names.forEach((name) => classes.add(name)),
@@ -32,7 +33,7 @@ function launcher({ check, relaunch = async () => {}, plugins = true, storage = 
         addEventListener(name, callback) { this.events[name] = callback; },
         appendChild(child) { this.children.push(child); },
         querySelector() { return this.children[0]; },
-        play: async () => {}, pause() {}, focus() {},
+        play: async () => {}, pause() {}, focus() { focusEvents.push({ id, disabled: this.disabled }); },
       });
     }
     return elements.get(id);
@@ -48,7 +49,9 @@ function launcher({ check, relaunch = async () => {}, plugins = true, storage = 
       if (command === 'auth_login' && login) return login(args);
       if (command === 'auth_token_login' && tokenLogin) return tokenLogin(args);
       if (command === 'auth_login') throw new Error('Test sign-in stopped');
-      return { launcher_version: '0.1.0' };
+      if (command === 'ensure_installed' && ensureInstalled) return ensureInstalled(args);
+      if (command === 'launch_game' && launchGame) return launchGame(args);
+      return { launcher_version: '0.1.0', server_url: serverUrl };
     } },
     event: { listen: async (name, callback) => {
       assert.equal(name, 'install-progress');
@@ -77,7 +80,7 @@ function launcher({ check, relaunch = async () => {}, plugins = true, storage = 
   const play = () => vm.runInContext('startLoginAndPlay()', context);
   element('input-username').value = 'toon';
   element('input-password').value = 'password';
-  return { context, element, listenerReady, calls, invokeArgs, store, play, emitProgress: (payload) => progress({ payload }) };
+  return { context, element, listenerReady, calls, invokeArgs, store, focusEvents, play, emitProgress: (payload) => progress({ payload }) };
 }
 
 test('all Play entrypoints stay gated until the progress listener is ready', async () => {
@@ -164,8 +167,8 @@ test('startup works before the updater plugin is configured', async () => {
   assert.ok(app.calls.includes('get_launcher_info'));
 });
 
-const SAVED = { tta_last_user: 'toon', tta_session: JSON.stringify({ user: 'toon', token: 'toon|1|0|sig' }) };
-// Tauri rejects a failed command with the plain error string, so the tests do the same.
+const SERVER = 'https://server-a.example';
+const SAVED = { tta_last_user: 'toon', tta_session: JSON.stringify({ user: 'toon', token: 'toon|1|0|sig', server: SERVER }) };
 const ok = (token) => async () => ({ token, needs_recovery_setup: false });
 
 async function ready(app) {
@@ -177,6 +180,7 @@ test('a saved token signs in with one click and is replaced by the fresh one', a
   const app = launcher({ storage: SAVED, tokenLogin: ok('fresh') });
   await ready(app);
   assert.equal(app.element('input-password').placeholder, 'Saved: click Play');
+  assert.deepEqual(app.focusEvents.at(-1), { id: 'btn-play', disabled: false });
   app.element('input-username').value = 'Toon';
   app.element('input-password').value = '';
   await app.play();
@@ -184,7 +188,7 @@ test('a saved token signs in with one click and is replaced by the fresh one', a
   assert.ok(!app.calls.includes('auth_login'));
   assert.equal(app.invokeArgs.auth_token_login.token, 'toon|1|0|sig');
   assert.equal(app.invokeArgs.launch_game.token, 'fresh');
-  assert.equal(app.store.get('tta_session'), JSON.stringify({ user: 'Toon', token: 'fresh' }));
+  assert.equal(app.store.get('tta_session'), JSON.stringify({ user: 'Toon', token: 'fresh', server: SERVER }));
 });
 
 test('a typed password wins over the saved token and saves the new token', async () => {
@@ -193,12 +197,12 @@ test('a typed password wins over the saved token and saves the new token', async
   await app.play();
   assert.ok(app.calls.includes('auth_login'));
   assert.ok(!app.calls.includes('auth_token_login'));
-  assert.equal(app.store.get('tta_session'), JSON.stringify({ user: 'toon', token: 'from-login' }));
+  assert.equal(app.store.get('tta_session'), JSON.stringify({ user: 'toon', token: 'from-login', server: SERVER }));
   assert.ok(!JSON.stringify([...app.store.values()]).includes('password'));
 });
 
 test('a rejected token is forgotten and the password is asked for', async () => {
-  const app = launcher({ storage: SAVED, tokenLogin: async () => { throw 'Please sign in again.'; } });
+  const app = launcher({ storage: SAVED, tokenLogin: async () => { throw { message: 'Please sign in again.', rejected: true }; } });
   await ready(app);
   app.element('input-password').value = '';
   await app.play();
@@ -208,15 +212,38 @@ test('a rejected token is forgotten and the password is asked for', async () => 
   assert.ok(!app.calls.includes('launch_game'));
 });
 
+test('a temporary server error keeps the saved token', async () => {
+  const app = launcher({ storage: SAVED, tokenLogin: async () => { throw { message: 'Sign-in failed (503 Service Unavailable)', rejected: false }; } });
+  await ready(app);
+  app.element('input-password').value = '';
+  await app.play();
+  assert.equal(app.element('login-status').textContent, 'Sign-in failed (503 Service Unavailable)');
+  assert.equal(app.store.has('tta_session'), true);
+});
+
 test('an unreachable server keeps the saved token', async () => {
-  const app = launcher({ storage: SAVED, tokenLogin: async () => { throw 'Could not reach server: timed out'; } });
+  const app = launcher({ storage: SAVED, tokenLogin: async () => { throw { message: 'Could not reach server: timed out', rejected: false }; } });
   await ready(app);
   app.element('input-password').value = '';
   await app.play();
   assert.equal(app.store.has('tta_session'), true);
 });
 
-test('the saved token is only used for the account it belongs to', async () => {
+test('install and launch failures keep the refreshed saved token', async () => {
+  for (const failAt of ['ensureInstalled', 'launchGame']) {
+    const app = launcher({
+      storage: SAVED,
+      tokenLogin: ok('fresh'),
+      [failAt]: async () => { throw new Error(`${failAt} failed`); },
+    });
+    await ready(app);
+    app.element('input-password').value = '';
+    await app.play();
+    assert.equal(app.store.get('tta_session'), JSON.stringify({ user: 'toon', token: 'fresh', server: SERVER }));
+  }
+});
+
+test('the saved token is only used for the account and server it belongs to', async () => {
   const app = launcher({ storage: SAVED, tokenLogin: ok('fresh') });
   await ready(app);
   app.element('input-username').value = 'someone-else';
@@ -224,4 +251,41 @@ test('the saved token is only used for the account it belongs to', async () => {
   await app.play();
   assert.deepEqual(app.calls.filter((c) => c.startsWith('auth_')), []);
   assert.equal(app.element('login-status').textContent, 'Please enter a username and password.');
+
+  const otherServer = launcher({ storage: SAVED, serverUrl: 'https://server-b.example', tokenLogin: ok('fresh') });
+  await ready(otherServer);
+  assert.equal(otherServer.element('input-password').placeholder, undefined);
+  otherServer.element('input-password').value = '';
+  await otherServer.play();
+  assert.deepEqual(otherServer.calls.filter((c) => c.startsWith('auth_')), []);
+
+  const unbound = launcher({ storage: { tta_last_user: 'toon', tta_session: JSON.stringify({ user: 'toon', token: 'toon|1|0|sig' }) }, tokenLogin: ok('fresh') });
+  await ready(unbound);
+  unbound.element('input-password').value = '';
+  await unbound.play();
+  assert.deepEqual(unbound.calls.filter((c) => c.startsWith('auth_')), []);
+});
+
+test('a rejected token cannot start a second sign-in or clear a newer session', async () => {
+  const tokenPending = deferred();
+  const app = launcher({
+    storage: SAVED,
+    tokenLogin: () => tokenPending.promise,
+    login: ok('newer-token'),
+  });
+  await ready(app);
+  app.element('input-password').value = '';
+  const first = app.play();
+  await tick();
+  // A second sign-in attempt while the first is in flight is ignored.
+  app.element('input-username').value = 'other';
+  app.element('input-password').value = 'secret';
+  await app.play();
+  assert.ok(!app.calls.includes('auth_login'));
+  // Even if storage was updated externally before rejection arrived, the stale rejection leaves it intact.
+  const newer = JSON.stringify({ user: 'other', token: 'newer-token', server: SERVER });
+  app.store.set('tta_session', newer);
+  tokenPending.reject({ message: 'Please sign in again.', rejected: true });
+  await first;
+  assert.equal(app.store.get('tta_session'), newer);
 });

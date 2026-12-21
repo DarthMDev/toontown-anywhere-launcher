@@ -37,6 +37,12 @@ struct AuthResult {
     needs_recovery_setup: bool,
 }
 
+#[derive(Serialize)]
+struct AuthError {
+    message: String,
+    rejected: bool,
+}
+
 #[derive(Serialize, Clone)]
 struct ProgressPayload {
     percent: f64,
@@ -271,7 +277,7 @@ fn open_url(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 // Both sign-in routes end the same way: the server answers with a play token in the X-TTA-Token header.
-async fn post_auth(cfg: &LauncherConfig, path: &str, body: String) -> Result<AuthResult, String> {
+async fn post_auth(cfg: &LauncherConfig, path: &str, body: String) -> Result<AuthResult, AuthError> {
     let url = format!("{}{}", cfg.server_url, path);
     let resp = cfg
         .http
@@ -279,7 +285,10 @@ async fn post_auth(cfg: &LauncherConfig, path: &str, body: String) -> Result<Aut
         .body(body)
         .send()
         .await
-        .map_err(|e| format!("Could not reach server: {e}"))?;
+        .map_err(|e| AuthError {
+            message: format!("Could not reach server: {e}"),
+            rejected: false,
+        })?;
     let status = resp.status();
     let token = resp
         .headers()
@@ -289,14 +298,22 @@ async fn post_auth(cfg: &LauncherConfig, path: &str, body: String) -> Result<Aut
         .to_string();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        return Err(if text.trim().is_empty() {
-            format!("Sign-in failed ({status})")
-        } else {
-            text
+        let rejected = status == reqwest::StatusCode::UNAUTHORIZED
+            || status == reqwest::StatusCode::FORBIDDEN;
+        return Err(AuthError {
+            message: if text.trim().is_empty() {
+                format!("Sign-in failed ({status})")
+            } else {
+                text
+            },
+            rejected,
         });
     }
     if token.is_empty() {
-        return Err("Server did not return a play token.".to_string());
+        return Err(AuthError {
+            message: "Server did not return a play token.".to_string(),
+            rejected: false,
+        });
     }
     Ok(AuthResult {
         token,
@@ -309,7 +326,7 @@ async fn auth_login(
     cfg: State<'_, Arc<LauncherConfig>>,
     username: String,
     password: String,
-) -> Result<AuthResult, String> {
+) -> Result<AuthResult, AuthError> {
     post_auth(&cfg, "/auth", format!("{}:{}", username.trim(), password)).await
 }
 
@@ -318,7 +335,7 @@ async fn auth_login(
 async fn auth_token_login(
     cfg: State<'_, Arc<LauncherConfig>>,
     token: String,
-) -> Result<AuthResult, String> {
+) -> Result<AuthResult, AuthError> {
     post_auth(&cfg, "/auth/token", token.trim().to_string()).await
 }
 
