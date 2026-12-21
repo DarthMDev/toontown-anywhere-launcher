@@ -545,7 +545,10 @@ async fn ensure_resource_packs(app: &AppHandle, cfg: &LauncherConfig) -> Result<
 
     let needed: Vec<(String, u64)> = packs
         .into_iter()
-        .filter(|(name, size)| name != "_code" && installed.get(name).copied() != Some(*size))
+        .filter(|(name, size)| {
+            name != "_code"
+                && (installed.get(name).copied() != Some(*size) || !res_dir.join(name).is_dir())
+        })
         .collect();
 
     if needed.is_empty() {
