@@ -14,6 +14,10 @@ use tokio::process::Command;
 
 const DEFAULT_SERVER_URL: &str = "https://toontown.puffsco.com";
 const CLIENT_RELEASE_REPO: &str = "lPuffyy/open-toontown-anywhere";
+const HD_PACK_FILENAME: &str = "hd_restoration.zip";
+const HD_PACK_URL: &str = "https://github.com/lPuffyy/toontown-anywhere-resources/releases/download/hd-restoration-v1/hd_restoration.zip";
+const HD_PACK_SHA256: &str = "473d32f5c3975b351fd13b7adbf20637565d3bcb7ae59b4daecef33eee26669b";
+const HD_PACK_SIZE: u64 = 176_857_978;
 const UPDATE_PUBKEY_HEX: &str = "7f19a76fe5bd05b700545164589ff5e34bfda512e9e1d44d4e3ca14e2ec388ed";
 const RESTART_EXIT_CODE: i32 = 42;
 
@@ -573,10 +577,143 @@ async fn ensure_resource_packs(app: &AppHandle, cfg: &LauncherConfig) -> Result<
     Ok(())
 }
 
+#[derive(Deserialize, Serialize)]
+struct HdPackState {
+    sha256: String,
+    size: u64,
+}
+
+async fn download_hd_pack_to_file(
+    app: &AppHandle,
+    http: &Client,
+    url: &str,
+    dest: &Path,
+    expected_sha256: &str,
+    base_pct: f64,
+    span_pct: f64,
+) -> Result<u64, String> {
+    use tokio::io::AsyncWriteExt;
+
+    let part_path = dest.with_extension("zip.part");
+    let resp = http
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to download {HD_PACK_FILENAME}: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Server returned {} for {HD_PACK_FILENAME}", resp.status()));
+    }
+    let total = resp.content_length().unwrap_or(HD_PACK_SIZE);
+    let mut file = tokio::fs::File::create(&part_path)
+        .await
+        .map_err(|e| format!("Failed to create temp file for {HD_PACK_FILENAME}: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut written: u64 = 0;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = match chunk {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&part_path).await;
+                return Err(format!("Download error for {HD_PACK_FILENAME}: {e}"));
+            }
+        };
+        if let Err(e) = file.write_all(&chunk).await {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(format!("Write error for {HD_PACK_FILENAME}: {e}"));
+        }
+        hasher.update(&chunk);
+        written += chunk.len() as u64;
+        if total > 0 {
+            let frac = (written as f64 / total as f64).min(1.0);
+            emit_progress(
+                app,
+                base_pct + span_pct * frac,
+                "Downloading HD textures...",
+            );
+        }
+    }
+    if let Err(e) = file.flush().await {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(format!("Flush error for {HD_PACK_FILENAME}: {e}"));
+    }
+    drop(file);
+
+    let digest = hex::encode(hasher.finalize());
+    if digest != expected_sha256 {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(format!(
+            "Downloaded {HD_PACK_FILENAME} failed SHA-256 verification (got {digest})"
+        ));
+    }
+    tokio::fs::rename(&part_path, dest)
+        .await
+        .map_err(|e| format!("Failed to activate {HD_PACK_FILENAME}: {e}"))?;
+    Ok(written)
+}
+
+async fn ensure_hd_restoration_pack(app: &AppHandle, cfg: &LauncherConfig) {
+    if std::env::var("OT_HD_NO_DOWNLOAD")
+        .ok()
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let res_dir = cfg.data_dir.join("resources");
+    let dest = res_dir.join(HD_PACK_FILENAME);
+    let state_path = cfg.data_dir.join("hd-pack-installed.json");
+
+    if let Ok(meta) = std::fs::metadata(&dest) {
+        let recorded: Option<HdPackState> = std::fs::read_to_string(&state_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok());
+        if let Some(state) = recorded {
+            if state.sha256 == HD_PACK_SHA256 && state.size == meta.len() {
+                return;
+            }
+        } else if meta.len() == HD_PACK_SIZE {
+            // Adopt an already-present matching-size pack without re-downloading.
+            let state = HdPackState {
+                sha256: HD_PACK_SHA256.to_string(),
+                size: meta.len(),
+            };
+            if let Ok(json) = serde_json::to_string_pretty(&state) {
+                let _ = std::fs::write(&state_path, json);
+            }
+            return;
+        }
+    }
+
+    if let Err(e) = std::fs::create_dir_all(&res_dir) {
+        eprintln!("launcher: could not prepare resources dir for HD pack: {e}");
+        return;
+    }
+    emit_progress(app, 86.0, "Downloading HD textures...");
+    match download_hd_pack_to_file(app, &cfg.http, HD_PACK_URL, &dest, HD_PACK_SHA256, 86.0, 12.0).await {
+        Ok(size) => {
+            let state = HdPackState {
+                sha256: HD_PACK_SHA256.to_string(),
+                size,
+            };
+            if let Ok(json) = serde_json::to_string_pretty(&state) {
+                let _ = std::fs::write(&state_path, json);
+            }
+            emit_progress(app, 98.0, "HD textures ready!");
+        }
+        Err(err) => {
+            // HD overlay is optional; native client falls back to Standard textures.
+            eprintln!("launcher: skipping optional HD texture pack ({err})");
+            emit_progress(app, 98.0, "Continuing with standard textures...");
+        }
+    }
+}
+
 #[tauri::command]
 async fn ensure_installed(app: AppHandle, cfg: State<'_, Arc<LauncherConfig>>) -> Result<(), String> {
     ensure_native_client(&app, &cfg).await?;
     ensure_resource_packs(&app, &cfg).await?;
+    ensure_hd_restoration_pack(&app, &cfg).await;
     Ok(())
 }
 
