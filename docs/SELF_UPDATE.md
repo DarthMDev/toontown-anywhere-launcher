@@ -16,7 +16,10 @@ on Play; this is for the launcher program.)
 ## Releasing
 
 Push a tag `launcher-vX.Y.Z`. The workflow sets the version from the tag, builds and signs Windows, Linux and macOS, uploads the installers
-and `.sig` files to the release, and the `updater-manifest` job writes `latest.json` into the same release.
+and `.sig` files to a **draft** release, and the `updater-manifest` job writes `latest.json` into it and only then publishes the release.
+A failed or half-finished run therefore never becomes the "latest" release. If the updater is on (a real public key) but nothing was
+signed, the release is published as a prerelease (never "latest") and the job fails, so installed launchers keep using the last complete release.
+Before a key is set the release is published as before.
 
 Launchers already installed that have the updater will then update on their next start. Launchers released before the updater existed
 (0.1.0) have to be reinstalled by hand once.

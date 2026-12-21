@@ -6,7 +6,8 @@ For each platform it pairs the updater file with its signature (the .sig next to
     windows-x86_64   the NSIS installer   *-setup.exe
     linux-x86_64     the AppImage         *.AppImage
     darwin-aarch64   the app archive      *.app.tar.gz
-A platform with no signature is left out; with none at all nothing is uploaded (signing was off), which is not an error."""
+A platform with no signature is left out. With none at all nothing is uploaded and the script exits with status 3 (signing was off);
+the workflow decides what to do with the release. Any other failure exits non-zero and leaves the draft release unpublished."""
 import datetime
 import json
 import subprocess
@@ -32,7 +33,7 @@ for key, suffix in targets:
             break
 if not platforms:
     print("no signed updater files in", tag, "- no latest.json written (is TAURI_SIGNING_PRIVATE_KEY set?)")
-    sys.exit(0)
+    sys.exit(3)
 manifest = {
     "version": version,
     "notes": rel.get("body") or "",

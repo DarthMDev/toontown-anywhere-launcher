@@ -57,8 +57,13 @@ jobs:
         shell: bash
         run: python tools/set_version.py "${GITHUB_REF_NAME#launcher-v}"
 
+      # The dependency install runs without the signing key, so install scripts of npm packages can never read it.
+      - name: Install npm packages
+        shell: bash
+        run: npm install --no-audit --no-fund
+
       # Self-update: when the signing key secret exists, the bundles are signed and the updater files (.sig, .app.tar.gz) are produced.
-      # Without the secret the build is exactly as before (no updater files, no latest.json).
+      # Without the secret the build is exactly as before (no updater files, no latest.json). Only this step sees the key.
       - name: Build Tauri bundle
         shell: bash
         env:
@@ -66,7 +71,6 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          npm install --no-audit --no-fund
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
           else
@@ -89,12 +93,16 @@ jobs:
             src-tauri/target/release/bundle/**/*.app.tar.gz
           retention-days: 7
 
-      - name: Publish to GitHub Release (tag builds)
+      # The release is kept as a DRAFT while the three builds upload, and only the updater-manifest job below makes it public once
+      # latest.json is in it. A failed or half-finished run therefore never becomes GitHub's "latest" release, and a re-run of the same
+      # tag turns the release back into a draft first, so installed launchers are never offered files that are being replaced.
+      - name: Upload to the draft GitHub Release (tag builds)
         if: github.ref_type == 'tag'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Toontown: Anywhere Launcher $GITHUB_REF_NAME" --notes "Native Disney-style launcher for Windows, macOS, and Linux." || true
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Toontown: Anywhere Launcher $GITHUB_REF_NAME" --notes "Native Disney-style launcher for Windows, macOS, and Linux." || gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=true
           shopt -s globstar nullglob
           files=(src-tauri/target/release/bundle/**/*.{exe,msi,AppImage,deb,dmg,sig,tar.gz})
           if [ ${#files[@]} -gt 0 ]; then
@@ -108,7 +116,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Write and upload latest.json
+      - name: Write latest.json and publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
+        run: |
+          rc=0
+          python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" || rc=$?
+          if [ "$rc" = 0 ]; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          elif [ "$rc" = 3 ]; then
+            if grep -q 'REPLACE_WITH_PUBLIC_KEY' src-tauri/tauri.conf.json; then
+              echo "Self-update is not set up yet (placeholder public key): publishing the release as before."
+              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+            else
+              # Updater is on but nothing was signed: a prerelease is never GitHub's "latest", so the previous complete latest.json keeps working.
+              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+              echo "::error::No signed updater files in this release (is TAURI_SIGNING_PRIVATE_KEY set?). It was published as a prerelease so installed launchers keep using the last complete release."
+              exit 1
+            fi
+          else
+            exit "$rc"
+          fi
