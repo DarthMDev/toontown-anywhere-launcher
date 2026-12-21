@@ -156,7 +156,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           rc=0
-          python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" || rc=$?
+          python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --require-all-platforms || rc=$?
           if [ "$rc" = 0 ]; then
             # Only make this release "latest" when it is at least as new as the current latest one, so rebuilding an older tag
             # never moves the update channel backwards. --prerelease=false clears an earlier unsigned-run prerelease flag.
