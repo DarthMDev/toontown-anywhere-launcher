@@ -140,9 +140,9 @@ class StagedReleaseTests(unittest.TestCase):
     def test_existing_tag_can_still_be_drafted_and_rebuilt(self):
         code, calls, _, history = self.upload(existing=True, return_history=True)
         self.assertEqual(code, 0)
+        self.assertFalse(any(call[:3] == ["api", "--method", "POST"] or call[:2] == ["release", "create"] for call in calls))
         replacement = next(call for call in calls if call[:3] == ["api", "--method", "PATCH"])
         self.assertIn("draft=true", replacement)
-        self.assertFalse(any(call[:3] == ["api", "--method", "POST"] or call[:2] == ["release", "create"] for call in calls))
         self.assertEqual(len([r for page in history for r in page if r['tag_name'] == 'launcher-v0.2.0']), 1)
         self.assertTrue(any(call[:2] == ["release", "upload"] for call in calls))
 
