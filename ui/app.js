@@ -274,4 +274,54 @@ async function init() {
   } catch (_) {}
 }
 
+// Game News (the left panel): the pull requests merged into the live game and website branches, the same feed the Discord commit channel shows.
+// The newest 15 are read from GitHub; a copy is kept for ten minutes (GitHub rations anonymous requests), and if GitHub cannot be reached the last
+// copy is used, then the news file on the website.
+const newsPane = document.getElementById('news-pane');
+function loadNews() {
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`; };
+  const plain = (t) => String(t || '').split('\n').filter((l) => !/generated with|co-authored-by/i.test(l)).join(' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[#*`>_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const clip = (t, n) => (t.length <= n ? t : t.slice(0, n - 1).replace(/\s+\S*$/, '') + '\u2026');
+  const draw = (items) => {
+    newsPane.innerHTML = items.length
+      ? items.map((n) => `<div class="news-item">${n.date ? `<div class="news-date">${esc(n.date)}${n.by ? ' \u00b7 ' + esc(n.by) : ''}</div>` : ''}` +
+          `<div class="news-title">${n.url ? `<a href="${esc(n.url)}" data-url="${esc(n.url)}">${esc(n.title)}</a>` : esc(n.title)}</div>` +
+          `${n.body ? `<div class="news-body">${esc(n.body)}</div>` : ''}</div>`).join('')
+      : '<div class="news-item news-body">No news right now. Check back soon!</div>';
+  };
+  const FEEDS = [['lPuffyy/open-toontown-anywhere', 'anywhere'], ['lPuffyy/toontown-anywhere', 'main']];
+  const KEY = 'tta_news_v1';
+  const fromCache = () => { try { const c = JSON.parse(localStorage.getItem(KEY) || 'null'); return c && Array.isArray(c.items) ? c : null; } catch (_) { return null; } };
+  const cached = fromCache();
+  draw(cached ? cached.items : []);
+  if (cached && Date.now() - cached.at < 600000) return;
+  Promise.all(FEEDS.map(([repo, base]) =>
+    fetch(`https://api.github.com/repos/${repo}/pulls?state=closed&base=${base}&sort=updated&direction=desc&per_page=20`, { headers: { Accept: 'application/vnd.github+json' } })
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((prs) => prs.filter((p) => p.merged_at).map((p) => ({ at: p.merged_at, date: when(p.merged_at), by: (p.user && p.user.login) || '', title: p.title, body: clip(plain(p.body), 160), url: p.html_url })))))
+    .then((lists) => {
+      const items = [].concat(...lists).sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 15);
+      if (!items.length) return Promise.reject('empty');
+      draw(items);
+      try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), items })); } catch (_) {}
+    })
+    .catch(() => {
+      if (cached) return;
+      fetch('https://toontown.puffsco.com/play/news.json').then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+        .then((j) => draw(Array.isArray(j) ? j : (j && j.items) || [])).catch(() => {});
+    });
+}
+// links in the news open in the person's browser, like the bottom buttons
+newsPane.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-url]');
+  if (!a) return;
+  e.preventDefault();
+  playSound('click.wav');
+  invoke('open_url', { url: a.dataset.url });
+});
+loadNews();
+
 init();
