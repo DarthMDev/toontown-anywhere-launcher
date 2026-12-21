@@ -15,7 +15,8 @@ function deferred() {
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function launcher({ check, relaunch = async () => {}, plugins = true } = {}) {
+function launcher({ check, relaunch = async () => {}, plugins = true, storage = {}, login, tokenLogin } = {}) {
+  const store = new Map(Object.entries(storage));
   const elements = new Map();
   function element(id) {
     if (!elements.has(id)) {
@@ -38,10 +39,14 @@ function launcher({ check, relaunch = async () => {}, plugins = true } = {}) {
   }
   const listenerReady = deferred();
   const calls = [];
+  const invokeArgs = {};
   let progress;
   const tauri = {
-    core: { invoke: async (command) => {
+    core: { invoke: async (command, args) => {
       calls.push(command);
+      invokeArgs[command] = args;
+      if (command === 'auth_login' && login) return login(args);
+      if (command === 'auth_token_login' && tokenLogin) return tokenLogin(args);
       if (command === 'auth_login') throw new Error('Test sign-in stopped');
       return { launcher_version: '0.1.0' };
     } },
@@ -61,8 +66,9 @@ function launcher({ check, relaunch = async () => {}, plugins = true } = {}) {
     window: { __TAURI__: tauri },
     document: { getElementById: element, createElement: () => element(Symbol()) },
     localStorage: {
-      getItem: (key) => key === 'tta_news_v1' ? JSON.stringify({ at: Date.now(), items: [] }) : null,
-      setItem() {},
+      getItem: (key) => key === 'tta_news_v1' ? JSON.stringify({ at: Date.now(), items: [] }) : (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => { store.set(key, String(value)); },
+      removeItem: (key) => { store.delete(key); },
     },
     Audio: function () { this.play = async () => {}; },
     console,
@@ -71,7 +77,7 @@ function launcher({ check, relaunch = async () => {}, plugins = true } = {}) {
   const play = () => vm.runInContext('startLoginAndPlay()', context);
   element('input-username').value = 'toon';
   element('input-password').value = 'password';
-  return { context, element, listenerReady, calls, play, emitProgress: (payload) => progress({ payload }) };
+  return { context, element, listenerReady, calls, invokeArgs, store, play, emitProgress: (payload) => progress({ payload }) };
 }
 
 test('all Play entrypoints stay gated until the progress listener is ready', async () => {
@@ -156,4 +162,66 @@ test('startup works before the updater plugin is configured', async () => {
   await app.context.initialization;
   assert.equal(app.element('btn-play').disabled, false);
   assert.ok(app.calls.includes('get_launcher_info'));
+});
+
+const SAVED = { tta_last_user: 'toon', tta_session: JSON.stringify({ user: 'toon', token: 'toon|1|0|sig' }) };
+// Tauri rejects a failed command with the plain error string, so the tests do the same.
+const ok = (token) => async () => ({ token, needs_recovery_setup: false });
+
+async function ready(app) {
+  app.listenerReady.resolve();
+  await app.context.initialization;
+}
+
+test('a saved token signs in with one click and is replaced by the fresh one', async () => {
+  const app = launcher({ storage: SAVED, tokenLogin: ok('fresh') });
+  await ready(app);
+  assert.equal(app.element('input-password').placeholder, 'Saved: click Play');
+  app.element('input-username').value = 'Toon';
+  app.element('input-password').value = '';
+  await app.play();
+  assert.ok(app.calls.includes('auth_token_login'));
+  assert.ok(!app.calls.includes('auth_login'));
+  assert.equal(app.invokeArgs.auth_token_login.token, 'toon|1|0|sig');
+  assert.equal(app.invokeArgs.launch_game.token, 'fresh');
+  assert.equal(app.store.get('tta_session'), JSON.stringify({ user: 'Toon', token: 'fresh' }));
+});
+
+test('a typed password wins over the saved token and saves the new token', async () => {
+  const app = launcher({ storage: SAVED, login: ok('from-login') });
+  await ready(app);
+  await app.play();
+  assert.ok(app.calls.includes('auth_login'));
+  assert.ok(!app.calls.includes('auth_token_login'));
+  assert.equal(app.store.get('tta_session'), JSON.stringify({ user: 'toon', token: 'from-login' }));
+  assert.ok(!JSON.stringify([...app.store.values()]).includes('password'));
+});
+
+test('a rejected token is forgotten and the password is asked for', async () => {
+  const app = launcher({ storage: SAVED, tokenLogin: async () => { throw 'Please sign in again.'; } });
+  await ready(app);
+  app.element('input-password').value = '';
+  await app.play();
+  assert.equal(app.element('login-status').textContent, 'Please sign in again.');
+  assert.equal(app.store.has('tta_session'), false);
+  assert.equal(app.element('input-password').placeholder, 'Password');
+  assert.ok(!app.calls.includes('launch_game'));
+});
+
+test('an unreachable server keeps the saved token', async () => {
+  const app = launcher({ storage: SAVED, tokenLogin: async () => { throw 'Could not reach server: timed out'; } });
+  await ready(app);
+  app.element('input-password').value = '';
+  await app.play();
+  assert.equal(app.store.has('tta_session'), true);
+});
+
+test('the saved token is only used for the account it belongs to', async () => {
+  const app = launcher({ storage: SAVED, tokenLogin: ok('fresh') });
+  await ready(app);
+  app.element('input-username').value = 'someone-else';
+  app.element('input-password').value = '';
+  await app.play();
+  assert.deepEqual(app.calls.filter((c) => c.startsWith('auth_')), []);
+  assert.equal(app.element('login-status').textContent, 'Please enter a username and password.');
 });

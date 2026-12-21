@@ -208,11 +208,34 @@ async function promptRecoverySetup(token) {
   });
 }
 
+// The sign-in token the server hands back is kept (with the account name) so the next launch can sign in with one click instead of the
+// password; the password itself is never stored. A token lasts 30 days, each sign-in gives a fresh one, and a password change ends it.
+const SESSION_KEY = 'tta_session';
+function savedSession() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    return s && s.user && s.token ? s : null;
+  } catch (_) { return null; }
+}
+function saveSession(user, token) {
+  try {
+    if (token) localStorage.setItem(SESSION_KEY, JSON.stringify({ user, token }));
+    else localStorage.removeItem(SESSION_KEY);
+  } catch (_) {}
+}
+function forgetSession() {
+  try { localStorage.removeItem(SESSION_KEY); } catch (_) {}
+  passInput.placeholder = 'Password';
+}
+
 async function startLoginAndPlay() {
   if (startupBusy) return; // the launcher is still checking for its own update
   const username = userInput.value.trim();
   const password = passInput.value;
-  if (!username || !password) {
+  const session = savedSession();
+  // Nothing typed in the password box and a saved token for this account: sign in with the token.
+  const useToken = !password && !!session && session.user.toLowerCase() === username.toLowerCase();
+  if (!username || (!password && !useToken)) {
     playSound('alert.wav');
     loginStatus.textContent = 'Please enter a username and password.';
     return;
@@ -223,8 +246,11 @@ async function startLoginAndPlay() {
   loginStatus.textContent = 'Signing in...';
 
   try {
-    const auth = await invoke('auth_login', { username, password });
+    const auth = useToken
+      ? await invoke('auth_token_login', { token: session.token })
+      : await invoke('auth_login', { username, password });
     localStorage.setItem('tta_last_user', username);
+    saveSession(username, auth.token);
     if (auth.needs_recovery_setup) {
       await promptRecoverySetup(auth.token);
     }
@@ -245,6 +271,9 @@ async function startLoginAndPlay() {
     playSound('alert.wav');
     setState('login');
     setProgress(0, 'Ready to play');
+    // The server turned the saved token down (it ended, or the password changed): ask for the password next time.
+    // A server we simply could not reach says nothing about the token, so that one is kept.
+    if (useToken && !/Could not reach server/.test(String(err))) forgetSession();
     loginStatus.textContent = String(err);
   } finally {
     playBtn.disabled = false;
@@ -309,7 +338,13 @@ async function init() {
   const savedUser = localStorage.getItem('tta_last_user');
   if (savedUser) {
     userInput.value = savedUser;
-    passInput.focus();
+    const session = savedSession();
+    if (session && session.user.toLowerCase() === savedUser.toLowerCase()) {
+      passInput.placeholder = 'Saved: click Play';
+      playBtn.focus();
+    } else {
+      passInput.focus();
+    }
   } else {
     userInput.focus();
   }

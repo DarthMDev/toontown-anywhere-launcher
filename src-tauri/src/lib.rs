@@ -270,14 +270,9 @@ fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     app.shell().open(url, None).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-async fn auth_login(
-    cfg: State<'_, Arc<LauncherConfig>>,
-    username: String,
-    password: String,
-) -> Result<AuthResult, String> {
-    let url = format!("{}/auth", cfg.server_url);
-    let body = format!("{}:{}", username.trim(), password);
+// Both sign-in routes end the same way: the server answers with a play token in the X-TTA-Token header.
+async fn post_auth(cfg: &LauncherConfig, path: &str, body: String) -> Result<AuthResult, String> {
+    let url = format!("{}{}", cfg.server_url, path);
     let resp = cfg
         .http
         .post(&url)
@@ -307,6 +302,24 @@ async fn auth_login(
         token,
         needs_recovery_setup: text.trim() == "setup",
     })
+}
+
+#[tauri::command]
+async fn auth_login(
+    cfg: State<'_, Arc<LauncherConfig>>,
+    username: String,
+    password: String,
+) -> Result<AuthResult, String> {
+    post_auth(&cfg, "/auth", format!("{}:{}", username.trim(), password)).await
+}
+
+// Sign in again with the token saved from the last sign-in instead of the password. The server answers with a fresh token.
+#[tauri::command]
+async fn auth_token_login(
+    cfg: State<'_, Arc<LauncherConfig>>,
+    token: String,
+) -> Result<AuthResult, String> {
+    post_auth(&cfg, "/auth/token", token.trim().to_string()).await
 }
 
 #[tauri::command]
@@ -635,6 +648,7 @@ pub fn run() {
             get_launcher_info,
             open_url,
             auth_login,
+            auth_token_login,
             auth_recover,
             auth_set_recovery,
             ensure_installed,
