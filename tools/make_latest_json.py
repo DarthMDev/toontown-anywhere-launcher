@@ -97,12 +97,17 @@ if args.remove_bootstrap_manifest:
     if asset:
         gh("api", "--method", "DELETE", "repos/%s/releases/assets/%d" % (repo, asset["id"]))
     sys.exit(0)
+def release_asset_name(name):
+    # GitHub Releases normalizes spaces in uploaded asset filenames to dots.
+    return name.replace(" ", ".")
+
+
 assets = {a["name"]: a for a in rel["assets"]}
 if args.artifacts_dir is not None:
     if not args.artifacts_dir.is_dir():
         sys.exit("staged artifacts directory does not exist: %s" % args.artifacts_dir)
-    staged = {p.name for p in args.artifacts_dir.rglob("*") if p.is_file()}
-    assets = {name: asset for name, asset in assets.items() if name in staged}
+    staged = {release_asset_name(p.name) for p in args.artifacts_dir.rglob("*") if p.is_file()}
+    assets = {name: asset for name, asset in assets.items() if release_asset_name(name) in staged}
 version = tag.split("launcher-v", 1)[-1].lstrip("v")
 targets = [("windows-x86_64", "-setup.exe"), ("linux-x86_64", ".AppImage"), ("darwin-aarch64", ".app.tar.gz")]
 platforms = {}

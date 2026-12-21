@@ -134,6 +134,53 @@ class UpdaterManifestTests(unittest.TestCase):
         self.assertTrue(wrote_manifest)
         self.assertEqual(set(uploads[0]["platforms"]), set(TARGETS))
 
+    def test_github_dot_normalized_release_assets_match_spaced_staged_files(self):
+        spaced_targets = {
+            "windows-x86_64": "Toontown Anywhere_0.2.1_x64-setup.exe",
+            "linux-x86_64": "Toontown Anywhere_0.2.1_amd64.AppImage",
+            "darwin-aarch64": "Toontown Anywhere.app.tar.gz",
+        }
+        assets = []
+        for name in spaced_targets.values():
+            normalized = name.replace(" ", ".")
+            assets.append({"name": normalized, "id": len(assets)})
+            assets.append({"name": normalized + ".sig", "id": len(assets)})
+        release = {"tag_name": "launcher-v0.2.1", "draft": True, "assets": assets}
+        pages = [[release]]
+        uploads = []
+
+        def gh(args, **kwargs):
+            if args[:4] == ["gh", "api", "--paginate", "--slurp"]:
+                return subprocess.CompletedProcess(args, 0, json.dumps(pages))
+            if args[:2] == ["gh", "api"] and "/releases/assets/" in args[-1]:
+                return subprocess.CompletedProcess(args, 0, "test-signature\n")
+            if args[:3] == ["gh", "release", "upload"]:
+                uploads.append(json.loads(Path("latest.json").read_text()))
+                return subprocess.CompletedProcess(args, 0)
+            raise AssertionError("unexpected GitHub operation: %r" % args)
+
+        args = [str(SCRIPT), "owner/repo", "launcher-v0.2.1", "--require-all-platforms", "--artifacts-dir", "staged"]
+        previous = Path.cwd()
+        with tempfile.TemporaryDirectory(prefix="updater-manifest-") as temp:
+            try:
+                os.chdir(temp)
+                for key, name in spaced_targets.items():
+                    directory = Path("staged") / key
+                    directory.mkdir(parents=True, exist_ok=True)
+                    (directory / name).write_text("current build")
+                    (directory / (name + ".sig")).write_text("current signature")
+                with mock.patch.object(sys, "argv", args), mock.patch("subprocess.run", side_effect=gh), contextlib.redirect_stdout(io.StringIO()):
+                    runpy.run_path(str(SCRIPT), run_name="__main__")
+            finally:
+                os.chdir(previous)
+        self.assertEqual(len(uploads), 1)
+        manifest = uploads[0]
+        self.assertEqual(set(manifest["platforms"]), set(spaced_targets))
+        self.assertEqual(
+            manifest["platforms"]["darwin-aarch64"]["url"],
+            "https://github.com/owner/repo/releases/download/launcher-v0.2.1/Toontown.Anywhere.app.tar.gz",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
