@@ -289,20 +289,22 @@ async function updateLauncherIfNeeded() {
       if (update) {
         installing = true;
         await installLauncherUpdate(update, proc);
-        return; // the launcher restarts; Play stays locked
+        return true; // the launcher restarts; Play stays locked
       }
     }
   } catch (_) {
-    if (installing) setState('login');
+    if (installing) {
+      setState('login');
+      setProgress(0, 'Ready to play');
+    }
   }
-  startupBusy = false;
-  playBtn.disabled = false;
+  return false;
 }
 
 async function init() {
   playBtn.disabled = true;
   loginStatus.textContent = 'Checking for launcher updates...';
-  await updateLauncherIfNeeded();
+  if (await updateLauncherIfNeeded()) return;
   if (loginStatus.textContent === 'Checking for launcher updates...') loginStatus.textContent = '';
   const savedUser = localStorage.getItem('tta_last_user');
   if (savedUser) {
@@ -316,6 +318,9 @@ async function init() {
     const { percent, message } = event.payload || {};
     setProgress(percent, message);
   });
+  // Every Play entrypoint remains gated until progress events can be received.
+  startupBusy = false;
+  playBtn.disabled = false;
 
   try {
     const info = await invoke('get_launcher_info');
