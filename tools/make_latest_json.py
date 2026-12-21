@@ -12,6 +12,7 @@ import datetime
 import json
 import subprocess
 import sys
+import urllib.parse
 
 repo, tag = sys.argv[1], sys.argv[2]
 
@@ -20,15 +21,23 @@ def gh(*args, text=True):
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=text).stdout
 
 
-rel = json.loads(gh("api", "repos/%s/releases/tags/%s" % (repo, tag)))
-assets = {a["name"]: a["browser_download_url"] for a in rel["assets"]}
+# The release is still a draft here, and GitHub's "release by tag" endpoint only returns published releases, so find it in the full list.
+pages = json.loads(gh("api", "--paginate", "--slurp", "repos/%s/releases" % repo))
+matches = [r for page in pages for r in page if r["tag_name"] == tag]
+if len(matches) != 1:
+    sys.exit("expected exactly one release for %s, found %d" % (tag, len(matches)))
+rel = matches[0]
+assets = {a["name"]: a for a in rel["assets"]}
 version = tag.split("launcher-v", 1)[-1].lstrip("v")
 targets = [("windows-x86_64", "-setup.exe"), ("linux-x86_64", ".AppImage"), ("darwin-aarch64", ".app.tar.gz")]
 platforms = {}
 for key, suffix in targets:
-    for name, url in sorted(assets.items()):
+    for name in sorted(assets):
         if name.endswith(suffix) and name + ".sig" in assets:
-            sig = gh("release", "download", tag, "--repo", repo, "--pattern", name + ".sig", "--output", "-").strip()
+            # read the signature by asset id (works for a draft), and build the public URL from the tag: a draft's own download URLs
+            # contain a temporary "untagged-..." name that stops working once the release is published
+            sig = gh("api", "-H", "Accept: application/octet-stream", "repos/%s/releases/assets/%d" % (repo, assets[name + ".sig"]["id"])).strip()
+            url = "https://github.com/%s/releases/download/%s/%s" % (repo, urllib.parse.quote(tag), urllib.parse.quote(name))
             platforms[key] = {"signature": sig, "url": url}
             break
 if not platforms:

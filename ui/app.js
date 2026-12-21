@@ -135,6 +135,7 @@ document.getElementById('btn-homepage').addEventListener('click', () => {
 
 // Forgot password flow (/recover)
 document.getElementById('btn-forgot').addEventListener('click', () => {
+  if (startupBusy) return; // the launcher may restart for its own update; do not open an account form meanwhile
   playSound('click.wav');
   openModal({
     title: 'Reset Password',
@@ -162,6 +163,7 @@ document.getElementById('btn-forgot').addEventListener('click', () => {
 
 // Create account flow (uses /auth auto-registration)
 document.getElementById('btn-create').addEventListener('click', () => {
+  if (startupBusy) return; // the launcher may restart for its own update; do not open an account form meanwhile
   playSound('click.wav');
   openModal({
     title: 'Create Account',

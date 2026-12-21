@@ -62,20 +62,35 @@ jobs:
         shell: bash
         run: npm install --no-audit --no-fund
 
-      # Self-update: when the signing key secret exists, the bundles are signed and the updater files (.sig, .app.tar.gz) are produced.
-      # Without the secret the build is exactly as before (no updater files, no latest.json). Only this step sees the key.
+      # Self-update is on once tauri.conf.json holds a real public key (not the REPLACE_WITH_PUBLIC_KEY placeholder).
+      - name: Check whether self-update is set up
+        id: updater
+        shell: bash
+        run: |
+          if grep -q 'REPLACE_WITH_PUBLIC_KEY' src-tauri/tauri.conf.json; then echo "enabled=false" >> "$GITHUB_OUTPUT"; else echo "enabled=true" >> "$GITHUB_OUTPUT"; fi
+
+      # Plain build: manual runs, and any run before self-update is set up. No signing key is passed to it.
       - name: Build Tauri bundle
+        if: github.ref_type != 'tag' || steps.updater.outputs.enabled != 'true'
+        shell: bash
+        env:
+          CI: true
+        run: npx tauri build
+
+      # Signed build: only tag builds with a real public key. This is the only step that is given the signing key.
+      - name: Build and sign Tauri bundle (tag builds, updater on)
+        if: github.ref_type == 'tag' && steps.updater.outputs.enabled == 'true'
         shell: bash
         env:
           CI: true
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
-          else
-            npx tauri build
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::Self-update is set up in tauri.conf.json but the TAURI_SIGNING_PRIVATE_KEY secret is missing."
+            exit 1
           fi
+          npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
 
       - name: Upload launcher bundles (manual runs)
         if: github.ref_type != 'tag'
@@ -123,11 +138,21 @@ jobs:
           rc=0
           python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" || rc=$?
           if [ "$rc" = 0 ]; then
-            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+            # Only make this release "latest" when it is at least as new as the current latest one, so rebuilding an older tag
+            # never moves the update channel backwards. --prerelease=false clears an earlier unsigned-run prerelease flag.
+            this="${GITHUB_REF_NAME#launcher-v}"
+            current="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)"
+            current="${current#launcher-v}"
+            if [ -z "$current" ] || [ "$(printf '%s\n%s\n' "$current" "$this" | sort -V | tail -n 1)" = "$this" ]; then
+              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
+            else
+              echo "launcher-v$current is newer than $GITHUB_REF_NAME: publishing it without making it the latest release."
+              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest=false
+            fi
           elif [ "$rc" = 3 ]; then
             if grep -q 'REPLACE_WITH_PUBLIC_KEY' src-tauri/tauri.conf.json; then
               echo "Self-update is not set up yet (placeholder public key): publishing the release as before."
-              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false
             else
               # Updater is on but nothing was signed: a prerelease is never GitHub's "latest", so the previous complete latest.json keeps working.
               gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
