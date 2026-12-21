@@ -208,23 +208,76 @@ async function promptRecoverySetup(token) {
   });
 }
 
+// The sign-in token the server hands back is kept (with the account name and issuing server) so the next launch can sign in with one click
+// instead of the password; the password itself is never stored. A token lasts 30 days, each sign-in gives a fresh one, and a password change ends it.
+const SESSION_KEY = 'tta_session';
+let currentServerUrl = '';
+let authBusy = false;
+function authErrorMessage(err) {
+  return err && typeof err === 'object' && typeof err.message === 'string' ? err.message : String(err);
+}
+function isRejectedAuthError(err) {
+  return !!(err && typeof err === 'object' && err.rejected === true);
+}
+function savedSession() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    if (!s || !s.user || !s.token || !s.server || !currentServerUrl) return null;
+    return s.server === currentServerUrl ? s : null;
+  } catch (_) { return null; }
+}
+function saveSession(user, token) {
+  try {
+    if (token && currentServerUrl) {
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ user, token, server: currentServerUrl }));
+    } else if (!token) {
+      localStorage.removeItem(SESSION_KEY);
+    }
+  } catch (_) {}
+}
+function forgetSession(expectedToken) {
+  try {
+    if (expectedToken !== undefined) {
+      const current = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+      if (!current || current.token !== expectedToken) return;
+    }
+    localStorage.removeItem(SESSION_KEY);
+  } catch (_) {}
+  passInput.placeholder = 'Password';
+}
+
 async function startLoginAndPlay() {
-  if (startupBusy) return; // the launcher is still checking for its own update
+  if (startupBusy || authBusy) return; // the launcher is still checking for its own update, or a sign-in is already running
   const username = userInput.value.trim();
   const password = passInput.value;
-  if (!username || !password) {
+  const session = savedSession();
+  // Nothing typed in the password box and a saved token for this account: sign in with the token.
+  const useToken = !password && !!session && session.user.toLowerCase() === username.toLowerCase();
+  if (!username || (!password && !useToken)) {
     playSound('alert.wav');
     loginStatus.textContent = 'Please enter a username and password.';
     return;
   }
 
+  authBusy = true;
   playSound('GUI_Click_Alt_v22.wav');
   playBtn.disabled = true;
   loginStatus.textContent = 'Signing in...';
 
   try {
-    const auth = await invoke('auth_login', { username, password });
+    let auth;
+    try {
+      auth = useToken
+        ? await invoke('auth_token_login', { token: session.token })
+        : await invoke('auth_login', { username, password });
+    } catch (err) {
+      // Only an explicit credential rejection from authentication invalidates the saved token.
+      // Temporary server errors, network failures, and later install/launch failures keep it.
+      if (useToken && isRejectedAuthError(err)) forgetSession(session.token);
+      throw err;
+    }
     localStorage.setItem('tta_last_user', username);
+    saveSession(username, auth.token);
     if (auth.needs_recovery_setup) {
       await promptRecoverySetup(auth.token);
     }
@@ -245,8 +298,9 @@ async function startLoginAndPlay() {
     playSound('alert.wav');
     setState('login');
     setProgress(0, 'Ready to play');
-    loginStatus.textContent = String(err);
+    loginStatus.textContent = authErrorMessage(err);
   } finally {
+    authBusy = false;
     playBtn.disabled = false;
   }
 }
@@ -303,30 +357,39 @@ async function updateLauncherIfNeeded() {
 
 async function init() {
   playBtn.disabled = true;
+  const savedUser = localStorage.getItem('tta_last_user');
+  if (savedUser && !userInput.value) {
+    userInput.value = savedUser;
+  }
   loginStatus.textContent = 'Checking for launcher updates...';
   if (await updateLauncherIfNeeded()) return;
   if (loginStatus.textContent === 'Checking for launcher updates...') loginStatus.textContent = '';
-  const savedUser = localStorage.getItem('tta_last_user');
-  if (savedUser) {
-    userInput.value = savedUser;
-    passInput.focus();
-  } else {
-    userInput.focus();
-  }
-
   await listen('install-progress', (event) => {
     const { percent, message } = event.payload || {};
     setProgress(percent, message);
   });
+  try {
+    const info = await invoke('get_launcher_info');
+    currentServerUrl = info.server_url || '';
+    launcherVerEl.textContent = `Launcher v${info.launcher_version}`;
+    gameVerEl.textContent = info.client_version ? `Client v${info.client_version}` : 'Client: not installed';
+  } catch (_) {}
   // Every Play entrypoint remains gated until progress events can be received.
   startupBusy = false;
   playBtn.disabled = false;
 
-  try {
-    const info = await invoke('get_launcher_info');
-    launcherVerEl.textContent = `Launcher v${info.launcher_version}`;
-    gameVerEl.textContent = info.client_version ? `Client v${info.client_version}` : 'Client: not installed';
-  } catch (_) {}
+  const currentUser = userInput.value.trim();
+  if (currentUser) {
+    const session = savedSession();
+    if (session && session.user.toLowerCase() === currentUser.toLowerCase()) {
+      passInput.placeholder = 'Saved: click Play';
+      playBtn.focus();
+    } else {
+      passInput.focus();
+    }
+  } else {
+    userInput.focus();
+  }
 }
 
 // Game News (the left panel): the pull requests merged into the live game and website branches, the same feed the Discord commit channel shows.

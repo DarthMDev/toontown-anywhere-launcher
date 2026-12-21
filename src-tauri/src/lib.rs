@@ -37,6 +37,12 @@ struct AuthResult {
     needs_recovery_setup: bool,
 }
 
+#[derive(Serialize)]
+struct AuthError {
+    message: String,
+    rejected: bool,
+}
+
 #[derive(Serialize, Clone)]
 struct ProgressPayload {
     percent: f64,
@@ -270,21 +276,19 @@ fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     app.shell().open(url, None).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-async fn auth_login(
-    cfg: State<'_, Arc<LauncherConfig>>,
-    username: String,
-    password: String,
-) -> Result<AuthResult, String> {
-    let url = format!("{}/auth", cfg.server_url);
-    let body = format!("{}:{}", username.trim(), password);
+// Both sign-in routes end the same way: the server answers with a play token in the X-TTA-Token header.
+async fn post_auth(cfg: &LauncherConfig, path: &str, body: String) -> Result<AuthResult, AuthError> {
+    let url = format!("{}{}", cfg.server_url, path);
     let resp = cfg
         .http
         .post(&url)
         .body(body)
         .send()
         .await
-        .map_err(|e| format!("Could not reach server: {e}"))?;
+        .map_err(|e| AuthError {
+            message: format!("Could not reach server: {e}"),
+            rejected: false,
+        })?;
     let status = resp.status();
     let token = resp
         .headers()
@@ -294,19 +298,45 @@ async fn auth_login(
         .to_string();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        return Err(if text.trim().is_empty() {
-            format!("Sign-in failed ({status})")
-        } else {
-            text
+        let rejected = status == reqwest::StatusCode::UNAUTHORIZED
+            || status == reqwest::StatusCode::FORBIDDEN;
+        return Err(AuthError {
+            message: if text.trim().is_empty() {
+                format!("Sign-in failed ({status})")
+            } else {
+                text
+            },
+            rejected,
         });
     }
     if token.is_empty() {
-        return Err("Server did not return a play token.".to_string());
+        return Err(AuthError {
+            message: "Server did not return a play token.".to_string(),
+            rejected: false,
+        });
     }
     Ok(AuthResult {
         token,
         needs_recovery_setup: text.trim() == "setup",
     })
+}
+
+#[tauri::command]
+async fn auth_login(
+    cfg: State<'_, Arc<LauncherConfig>>,
+    username: String,
+    password: String,
+) -> Result<AuthResult, AuthError> {
+    post_auth(&cfg, "/auth", format!("{}:{}", username.trim(), password)).await
+}
+
+// Sign in again with the token saved from the last sign-in instead of the password. The server answers with a fresh token.
+#[tauri::command]
+async fn auth_token_login(
+    cfg: State<'_, Arc<LauncherConfig>>,
+    token: String,
+) -> Result<AuthResult, AuthError> {
+    post_auth(&cfg, "/auth/token", token.trim().to_string()).await
 }
 
 #[tauri::command]
@@ -635,6 +665,7 @@ pub fn run() {
             get_launcher_info,
             open_url,
             auth_login,
+            auth_token_login,
             auth_recover,
             auth_set_recovery,
             ensure_installed,
