@@ -152,6 +152,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A source rollback cannot disable updates in already-installed launchers.
+          # Check before drafting or replacing assets so the existing channel stays available.
+          if grep -q 'REPLACE_WITH_PUBLIC_KEY' src-tauri/tauri.conf.json; then
+            python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --check-unsigned-bootstrap
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Toontown: Anywhere Launcher $GITHUB_REF_NAME" --notes "Native Disney-style launcher for Windows, macOS, and Linux." || gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=true
           files=()
           while IFS= read -r -d '' file; do
@@ -189,7 +194,7 @@ jobs:
             fi
           }
           rc=0
-          python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --require-all-platforms || rc=$?
+          python3 tools/make_latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --require-all-platforms --artifacts-dir release-bundles || rc=$?
           if [ "$rc" = 0 ]; then
             publish_stable_release
           elif [ "$rc" = 3 ]; then

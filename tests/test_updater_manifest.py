@@ -20,7 +20,7 @@ TARGETS = {
 
 
 class UpdaterManifestTests(unittest.TestCase):
-    def generate(self, signed_targets, require_all=True, release_count=1):
+    def generate(self, signed_targets, require_all=True, release_count=1, staged_targets=None):
         assets = []
         for key, name in TARGETS.items():
             assets.append({"name": name, "id": len(assets)})
@@ -44,10 +44,19 @@ class UpdaterManifestTests(unittest.TestCase):
         args = [str(SCRIPT), "owner/repo", "launcher-v0.2.0"]
         if require_all:
             args.append("--require-all-platforms")
+        if staged_targets is not None:
+            args.extend(["--artifacts-dir", "staged"])
         previous = Path.cwd()
         with tempfile.TemporaryDirectory(prefix="updater-manifest-") as temp:
             try:
                 os.chdir(temp)
+                if staged_targets is not None:
+                    for key, parts in staged_targets.items():
+                        directory = Path("staged") / key
+                        directory.mkdir(parents=True, exist_ok=True)
+                        for part in parts:
+                            suffix = ".sig" if part == "signature" else ""
+                            (directory / (TARGETS[key] + suffix)).write_text("current build")
                 with mock.patch.object(sys, "argv", args), mock.patch("subprocess.run", side_effect=gh), contextlib.redirect_stdout(io.StringIO()):
                     try:
                         runpy.run_path(str(SCRIPT), run_name="__main__")
@@ -98,6 +107,32 @@ class UpdaterManifestTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertEqual(uploads, [])
                 self.assertFalse(wrote_manifest)
+
+    def test_stale_remote_signature_cannot_complete_a_retry(self):
+        for missing in TARGETS:
+            with self.subTest(missing_signature=missing):
+                staged = {key: {"bundle", "signature"} for key in TARGETS}
+                staged[missing] = {"bundle"}
+                # The release still has all old signatures, but the retry does not.
+                code, uploads, wrote_manifest = self.generate(TARGETS, staged_targets=staged)
+                self.assertEqual(code, 1)
+                self.assertEqual(uploads, [])
+                self.assertFalse(wrote_manifest)
+
+    def test_stale_remote_bundle_cannot_complete_a_retry(self):
+        staged = {key: {"bundle", "signature"} for key in TARGETS}
+        staged["windows-x86_64"] = {"signature"}
+        code, uploads, wrote_manifest = self.generate(TARGETS, staged_targets=staged)
+        self.assertEqual(code, 1)
+        self.assertEqual(uploads, [])
+        self.assertFalse(wrote_manifest)
+
+    def test_complete_current_build_can_replace_a_previous_attempt(self):
+        staged = {key: {"bundle", "signature"} for key in TARGETS}
+        code, uploads, wrote_manifest = self.generate(TARGETS, staged_targets=staged)
+        self.assertEqual(code, 0)
+        self.assertTrue(wrote_manifest)
+        self.assertEqual(set(uploads[0]["platforms"]), set(TARGETS))
 
 
 if __name__ == "__main__":
