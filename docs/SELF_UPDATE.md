@@ -6,12 +6,14 @@ on Play; this is for the launcher program.)
 
 ## One-time setup (needs the repo owner)
 
-1. Make a signing key pair (keep the private key secret; the password may be empty):
-   `npx tauri signer generate -w launcher-update.key`
-2. Repository settings > Secrets and variables > Actions: add `TAURI_SIGNING_PRIVATE_KEY` (the whole contents of `launcher-update.key`)
-   and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (if you set one).
-3. Put the public key (contents of `launcher-update.key.pub`) in `src-tauri/tauri.conf.json` as `plugins.updater.pubkey`, replacing the
-   `REPLACE_WITH_PUBLIC_KEY` text. Until this is done the launcher does not register the updater and behaves as before.
+The public key is configured in `src-tauri/tauri.conf.json` as `plugins.updater.pubkey` (key ID `C32B3691A1755D77`).
+Use the matching private key from the same generated pair to complete setup:
+
+1. Repository settings > Secrets and variables > Actions: add `TAURI_SIGNING_PRIVATE_KEY` with the whole contents of the private `.key` file.
+2. Add `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if you set a password when generating it.
+3. Keep a backup of the private key and its password, outside Git. Use this same pair for subsequent launcher releases.
+
+Tag builds now require the matching signing secret. Manual workflow runs still build without it.
 
 ## Releasing
 
