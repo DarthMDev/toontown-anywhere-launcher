@@ -135,6 +135,7 @@ document.getElementById('btn-homepage').addEventListener('click', () => {
 
 // Forgot password flow (/recover)
 document.getElementById('btn-forgot').addEventListener('click', () => {
+  if (startupBusy) return; // the launcher may restart for its own update; do not open an account form meanwhile
   playSound('click.wav');
   openModal({
     title: 'Reset Password',
@@ -162,6 +163,7 @@ document.getElementById('btn-forgot').addEventListener('click', () => {
 
 // Create account flow (uses /auth auto-registration)
 document.getElementById('btn-create').addEventListener('click', () => {
+  if (startupBusy) return; // the launcher may restart for its own update; do not open an account form meanwhile
   playSound('click.wav');
   openModal({
     title: 'Create Account',
@@ -207,6 +209,7 @@ async function promptRecoverySetup(token) {
 }
 
 async function startLoginAndPlay() {
+  if (startupBusy) return; // the launcher is still checking for its own update
   const username = userInput.value.trim();
   const password = passInput.value;
   if (!username || !password) {
@@ -253,7 +256,56 @@ loginForm.addEventListener('submit', (e) => {
   startLoginAndPlay();
 });
 
+// Launcher self-update: ask GitHub's latest.json (through the Tauri updater plugin) whether a newer launcher exists. If so, show the install
+// screen, download and install it, and restart into it. Any failure (no plugin yet, offline, no newer version) just carries on to the sign-in.
+// While this runs (startupBusy) Play is locked, so an update can never restart the launcher in the middle of a sign-in or a game-file
+// install; both the check and the download have time limits so a stalled network falls through to the sign-in.
+let startupBusy = true;
+const UPDATE_CHECK_TIMEOUT_MS = 8000;
+const UPDATE_DOWNLOAD_TIMEOUT_MS = 180000;
+
+async function installLauncherUpdate(update, proc) {
+  setState('installing');
+  setProgress(0, `Updating the launcher to v${update.version}...`);
+  let total = 0;
+  let got = 0;
+  await update.downloadAndInstall((ev) => {
+    if (ev.event === 'Started') total = ev.data.contentLength || 0;
+    else if (ev.event === 'Progress') {
+      got += ev.data.chunkLength || 0;
+      if (total) setProgress((got / total) * 100, `Updating the launcher to v${update.version}...`);
+    } else if (ev.event === 'Finished') setProgress(100, 'Restarting...');
+  }, { timeout: UPDATE_DOWNLOAD_TIMEOUT_MS });
+  await proc.relaunch();
+}
+
+async function updateLauncherIfNeeded() {
+  let installing = false;
+  try {
+    const updater = window.__TAURI__ && window.__TAURI__.updater;
+    const proc = window.__TAURI__ && window.__TAURI__.process;
+    if (updater && proc) {
+      const update = await updater.check({ timeout: UPDATE_CHECK_TIMEOUT_MS });
+      if (update) {
+        installing = true;
+        await installLauncherUpdate(update, proc);
+        return true; // the launcher restarts; Play stays locked
+      }
+    }
+  } catch (_) {
+    if (installing) {
+      setState('login');
+      setProgress(0, 'Ready to play');
+    }
+  }
+  return false;
+}
+
 async function init() {
+  playBtn.disabled = true;
+  loginStatus.textContent = 'Checking for launcher updates...';
+  if (await updateLauncherIfNeeded()) return;
+  if (loginStatus.textContent === 'Checking for launcher updates...') loginStatus.textContent = '';
   const savedUser = localStorage.getItem('tta_last_user');
   if (savedUser) {
     userInput.value = savedUser;
@@ -266,6 +318,9 @@ async function init() {
     const { percent, message } = event.payload || {};
     setProgress(percent, message);
   });
+  // Every Play entrypoint remains gated until progress events can be received.
+  startupBusy = false;
+  playBtn.disabled = false;
 
   try {
     const info = await invoke('get_launcher_info');

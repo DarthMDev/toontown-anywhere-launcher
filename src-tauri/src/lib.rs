@@ -609,7 +609,28 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_process::init())
         .manage(cfg)
+        .setup(|app| {
+            // The updater plugin refuses to start without a real public key, so it is only registered once one is set in
+            // tauri.conf.json (plugins.updater.pubkey). Until then the launcher runs as before and simply never self-updates.
+            #[cfg(desktop)]
+            {
+                let key = app
+                    .config()
+                    .plugins
+                    .0
+                    .get("updater")
+                    .and_then(|c| c.get("pubkey"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if !key.is_empty() && !key.starts_with("REPLACE") {
+                    app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+                }
+            }
+            let _ = app;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_launcher_info,
             open_url,
