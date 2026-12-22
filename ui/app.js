@@ -58,12 +58,17 @@ function setProgress(pct, text) {
 }
 
 let modalHandler = null;
+let modalId = 0; // so a slow submit cannot close or write into a form opened after it
+let sending = false; // one request per form at a time
 function openModal({ title, desc, fields, submitText = 'OK', onSubmit }) {
   modalTitle.textContent = title;
   modalDesc.textContent = desc;
   modalError.textContent = '';
   modalFields.innerHTML = '';
-  document.getElementById('modal-submit').textContent = submitText;
+  const submit = document.getElementById('modal-submit');
+  submit.textContent = submitText;
+  submit.disabled = false;
+  sending = false;
   fields.forEach((f) => {
     const lbl = document.createElement('label');
     lbl.textContent = f.label;
@@ -76,6 +81,7 @@ function openModal({ title, desc, fields, submitText = 'OK', onSubmit }) {
     modalFields.appendChild(inp);
   });
   modalHandler = onSubmit;
+  modalId += 1;
   modalBackdrop.classList.remove('hidden');
   const first = modalFields.querySelector('input');
   if (first) first.focus();
@@ -84,6 +90,7 @@ function openModal({ title, desc, fields, submitText = 'OK', onSubmit }) {
 function closeModal() {
   modalBackdrop.classList.add('hidden');
   modalHandler = null;
+  modalId += 1;
 }
 
 modalCancel.addEventListener('click', () => {
@@ -93,15 +100,26 @@ modalCancel.addEventListener('click', () => {
 
 modalForm.addEventListener('submit', async (e) => {
   e.preventDefault();
-  if (!modalHandler) return;
+  if (!modalHandler || sending) return;
   const data = Object.fromEntries(new FormData(modalForm).entries());
   modalError.textContent = '';
+  const id = modalId;
+  const submit = document.getElementById('modal-submit');
+  sending = true;
+  submit.disabled = true;
   try {
     await modalHandler(data);
-    closeModal();
+    if (id === modalId) closeModal();
   } catch (err) {
+    if (id !== modalId) return;
     playSound('alert.wav');
     modalError.textContent = String(err);
+  } finally {
+    // a newer form has its own state, so leave it alone
+    if (id === modalId) {
+      sending = false;
+      submit.disabled = false;
+    }
   }
 });
 
@@ -120,9 +138,40 @@ document.getElementById('btn-quit').addEventListener('click', () => {
 });
 
 // External links
-document.getElementById('btn-report-bug').addEventListener('click', () => {
+document.getElementById('btn-report-bug').addEventListener('click', async () => {
   playSound('click.wav');
-  invoke('open_url', { url: URLS.reportBug });
+  // the form says where the report goes, so ask for the address if startup has not filled it in yet
+  let server = currentServerUrl;
+  if (!server) {
+    const id = modalId;
+    try {
+      server = (await invoke('get_launcher_info')).server_url || '';
+    } catch (_) {}
+    if (id !== modalId || !modalBackdrop.classList.contains('hidden')) return; // cancelled or changed while waiting
+  }
+  const official = server === URLS.homepage.replace(/\/$/, '');
+  openModal({
+    title: 'Report a Bug',
+    // say where it goes when the launcher has been pointed at another server
+    desc: `Tell us what went wrong. Your note, username and the recent game log go to ${
+      official ? 'the Toontown: Anywhere team' : server ? `the server at ${server}` : "the launcher's game server"
+    }.`,
+    fields: [{ name: 'note', label: 'What went wrong?' }],
+    submitText: 'Send',
+    onSubmit: async (d) => {
+      const id = modalId;
+      let attached;
+      try {
+        attached = await invoke('send_log', { name: userInput.value.trim(), note: d.note.trim() });
+      } catch (err) {
+        if (id !== modalId) return; // cancelled or replaced while sending
+        invoke('open_url', { url: URLS.reportBug });
+        throw new Error(`${err} You can report it on Discord instead.`);
+      }
+      if (id !== modalId) return;
+      loginStatus.textContent = attached ? 'Report sent, thank you!' : 'Note sent, but there was no game log to attach.';
+    },
+  });
 });
 document.getElementById('btn-faq').addEventListener('click', () => {
   playSound('click.wav');

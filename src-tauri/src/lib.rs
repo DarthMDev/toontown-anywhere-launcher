@@ -717,6 +717,103 @@ async fn ensure_installed(app: AppHandle, cfg: State<'_, Arc<LauncherConfig>>) -
     Ok(())
 }
 
+// ---- the game's output, kept so "Report Bug" can send it
+
+/// The server takes at most 1 MB per report; this much is kept of each of the two logs.
+const LOG_TAIL_BYTES: u64 = 450_000;
+
+/// Starts a new game.log, keeping the one before it as game.prev.log.
+fn new_game_log(data_dir: &Path) -> Option<std::fs::File> {
+    let dir = data_dir.join("logs");
+    std::fs::create_dir_all(&dir).ok()?;
+    let _ = std::fs::rename(dir.join("game.log"), dir.join("game.prev.log"));
+    std::fs::File::create(dir.join("game.log")).ok()
+}
+
+/// Whether a line carries a session token's signature (64 hex digits), from this launch or any earlier one.
+fn has_signature(line: &str) -> bool {
+    let mut run = 0;
+    line.bytes().any(|b| {
+        run = if b.is_ascii_hexdigit() { run + 1 } else { 0 };
+        run >= 64
+    })
+}
+
+/// The end of a log file, without lines that could carry a password or a sign-in token.
+fn clean_tail(path: &Path) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut bytes = Vec::new();
+    let mut cut = false;
+    if let Ok(mut file) = std::fs::File::open(path) {
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let start = len.saturating_sub(LOG_TAIL_BYTES);
+        cut = start > 0;
+        let _ = file.seek(SeekFrom::Start(start));
+        let _ = file.take(LOG_TAIL_BYTES).read_to_end(&mut bytes);
+    }
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        // a tail that starts part way through a line could slip half a secret past the filter
+        .skip(usize::from(cut))
+        .filter(|line| {
+            let low = line.to_lowercase();
+            !["passw", "token", "cookie"].iter().any(|w| low.contains(w)) && !has_signature(line)
+        })
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// Percent-encodes every byte, so any name or note fits in a request header.
+fn header_text(s: &str) -> String {
+    s.bytes().map(|b| format!("%{b:02X}")).collect()
+}
+
+/// Sends the two newest game logs to the server, which passes them on to the team.
+/// Returns false when there was no game output to attach.
+async fn post_log(
+    http: &Client,
+    server_url: &str,
+    data_dir: &Path,
+    name: &str,
+    note: &str,
+) -> Result<bool, String> {
+    let dir = data_dir.join("logs");
+    let mut text = format!(
+        "launcher {} on {} {}\n",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    let mut attached = false;
+    for file in ["game.prev.log", "game.log"] {
+        let tail = clean_tail(&dir.join(file));
+        attached |= !tail.is_empty();
+        text.push_str(&format!("===== {file} =====\n"));
+        text.push_str(&tail);
+    }
+    let res = http
+        .post(format!("{server_url}/__sharelog"))
+        .header("Content-Type", "text/plain; charset=utf-8")
+        .header("X-Log-Name", header_text(name))
+        .header("X-Log-Note", header_text(note))
+        .timeout(std::time::Duration::from_secs(40))
+        .body(text)
+        .send()
+        .await
+        .map_err(|_| "Could not reach the server.".to_string())?;
+    match res.status().as_u16() {
+        200..=299 => Ok(attached),
+        429 => Err("Too many reports sent. Try again later.".to_string()),
+        503 => Err("This server does not accept reports yet.".to_string()),
+        code => Err(format!("The report could not be sent (error {code}).")),
+    }
+}
+
+#[tauri::command]
+async fn send_log(cfg: State<'_, Arc<LauncherConfig>>, name: String, note: String) -> Result<bool, String> {
+    post_log(&cfg.http, &cfg.server_url, &cfg.data_dir, &name, &note).await
+}
+
 #[tauri::command]
 async fn launch_game(cfg: State<'_, Arc<LauncherConfig>>, token: String) -> Result<(), String> {
     let local_dev = local_dev_client();
@@ -730,6 +827,8 @@ async fn launch_game(cfg: State<'_, Arc<LauncherConfig>>, token: String) -> Resu
         Ok(r) if r.status().is_success() => r.text().await.unwrap_or_default(),
         _ => String::new(),
     };
+
+    let game_log = new_game_log(&cfg.data_dir);
 
     loop {
         let mut cmd = if let Some((ref src_dir, ref py)) = local_dev {
@@ -748,7 +847,14 @@ async fn launch_game(cfg: State<'_, Arc<LauncherConfig>>, token: String) -> Resu
             .arg("--data-dir")
             .arg(&cfg.data_dir)
             .env("OT_LAUNCHER_MANAGED", "1")
+            // unbuffered, so the last lines before a crash reach the log
+            .env("PYTHONUNBUFFERED", "1")
             .stdin(Stdio::null());
+        if let Some(log) = game_log.as_ref() {
+            if let (Ok(out), Ok(err)) = (log.try_clone(), log.try_clone()) {
+                cmd.stdout(Stdio::from(out)).stderr(Stdio::from(err));
+            }
+        }
         if !gameconfig.trim().is_empty() {
             cmd.arg("--gameconfig").arg(gameconfig.trim());
         }
@@ -810,7 +916,24 @@ pub fn run() {
             auth_set_recovery,
             ensure_installed,
             launch_game,
+            send_log,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    #[test]
+    fn signed_lines_and_a_cut_first_line_are_left_out() {
+        let path = std::env::temp_dir().join(format!("tta-cleantail-{}.log", std::process::id()));
+        let signature = "0123456789abcdef".repeat(4);
+        let filler = "x".repeat(LOG_TAIL_BYTES as usize);
+        std::fs::write(&path, format!("{filler}\nplain line\nname|1|0|{signature}\nmy Password\n")).unwrap();
+        let kept = clean_tail(&path);
+        std::fs::remove_file(&path).ok();
+        assert_eq!(kept, "plain line\n");
+    }
 }
