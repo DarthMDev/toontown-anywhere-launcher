@@ -122,7 +122,21 @@ document.getElementById('btn-quit').addEventListener('click', () => {
 // External links
 document.getElementById('btn-report-bug').addEventListener('click', () => {
   playSound('click.wav');
-  invoke('open_url', { url: URLS.reportBug });
+  openModal({
+    title: 'Report a Bug',
+    desc: 'Tell us what went wrong. Your note and the recent game log go to the Toontown: Anywhere team.',
+    fields: [{ name: 'note', label: 'What went wrong?' }],
+    submitText: 'Send',
+    onSubmit: async (d) => {
+      try {
+        await invoke('send_log', { name: userInput.value.trim(), note: d.note.trim() });
+      } catch (err) {
+        invoke('open_url', { url: URLS.reportBug });
+        throw new Error(`${err} You can report it on Discord instead.`);
+      }
+      loginStatus.textContent = 'Report sent, thank you!';
+    },
+  });
 });
 document.getElementById('btn-faq').addEventListener('click', () => {
   playSound('click.wav');
