@@ -143,10 +143,11 @@ document.getElementById('btn-report-bug').addEventListener('click', async () => 
   // the form says where the report goes, so ask for the address if startup has not filled it in yet
   let server = currentServerUrl;
   if (!server) {
+    const id = modalId;
     try {
       server = (await invoke('get_launcher_info')).server_url || '';
     } catch (_) {}
-    if (!modalBackdrop.classList.contains('hidden')) return; // another form was opened while waiting
+    if (id !== modalId || !modalBackdrop.classList.contains('hidden')) return; // cancelled or changed while waiting
   }
   const official = server === URLS.homepage.replace(/\/$/, '');
   openModal({
