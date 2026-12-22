@@ -58,6 +58,7 @@ function setProgress(pct, text) {
 }
 
 let modalHandler = null;
+let modalId = 0; // so a slow submit cannot close or write into a form opened after it
 function openModal({ title, desc, fields, submitText = 'OK', onSubmit }) {
   modalTitle.textContent = title;
   modalDesc.textContent = desc;
@@ -76,6 +77,7 @@ function openModal({ title, desc, fields, submitText = 'OK', onSubmit }) {
     modalFields.appendChild(inp);
   });
   modalHandler = onSubmit;
+  modalId += 1;
   modalBackdrop.classList.remove('hidden');
   const first = modalFields.querySelector('input');
   if (first) first.focus();
@@ -96,10 +98,12 @@ modalForm.addEventListener('submit', async (e) => {
   if (!modalHandler) return;
   const data = Object.fromEntries(new FormData(modalForm).entries());
   modalError.textContent = '';
+  const id = modalId;
   try {
     await modalHandler(data);
-    closeModal();
+    if (id === modalId) closeModal();
   } catch (err) {
+    if (id !== modalId) return;
     playSound('alert.wav');
     modalError.textContent = String(err);
   }
@@ -124,17 +128,21 @@ document.getElementById('btn-report-bug').addEventListener('click', () => {
   playSound('click.wav');
   openModal({
     title: 'Report a Bug',
-    desc: 'Tell us what went wrong. Your note and the recent game log go to the Toontown: Anywhere team.',
+    // say where it goes when the launcher has been pointed at another server
+    desc: `Tell us what went wrong. Your note, username and the recent game log go to ${
+      currentServerUrl && currentServerUrl !== URLS.homepage.replace(/\/$/, '') ? `the server at ${currentServerUrl}` : 'the Toontown: Anywhere team'
+    }.`,
     fields: [{ name: 'note', label: 'What went wrong?' }],
     submitText: 'Send',
     onSubmit: async (d) => {
+      let attached;
       try {
-        await invoke('send_log', { name: userInput.value.trim(), note: d.note.trim() });
+        attached = await invoke('send_log', { name: userInput.value.trim(), note: d.note.trim() });
       } catch (err) {
         invoke('open_url', { url: URLS.reportBug });
         throw new Error(`${err} You can report it on Discord instead.`);
       }
-      loginStatus.textContent = 'Report sent, thank you!';
+      loginStatus.textContent = attached ? 'Report sent, thank you!' : 'Note sent, but there was no game log to attach.';
     },
   });
 });
