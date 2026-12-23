@@ -468,11 +468,12 @@ async fn ensure_native_client(app: &AppHandle, cfg: &LauncherConfig) -> Result<(
     let manifest_name = format!("{plat}.json");
     let sig_name = format!("{plat}.json.sig");
 
-    let manifest_asset = latest
-        .assets
-        .iter()
-        .find(|a| a.name == manifest_name)
-        .ok_or_else(|| format!("Release {} is missing {manifest_name}", latest.tag_name))?;
+    let Some(manifest_asset) = latest.assets.iter().find(|a| a.name == manifest_name) else {
+        if exe_path.is_file() {
+            return Ok(());
+        }
+        return Err(format!("Release {} is missing {manifest_name}", latest.tag_name));
+    };
 
     let manifest_bytes = download_bytes(app, &cfg.http, &manifest_asset.browser_download_url, 8.0, 2.0, "client manifest").await?;
     if let Some(sig_asset) = latest.assets.iter().find(|a| a.name == sig_name) {
@@ -835,9 +836,36 @@ async fn launch_game(cfg: State<'_, Arc<LauncherConfig>>, token: String) -> Resu
             let mut c = Command::new(py);
             c.current_dir(src_dir).arg("-m").arg("native.main");
             c
+        } else if cfg!(all(target_os = "linux", target_arch = "aarch64"))
+            && {
+                use std::io::Read;
+                let mut hdr = [0u8; 20];
+                std::fs::File::open(&exe_path)
+                    .and_then(|mut f| f.read_exact(&mut hdr))
+                    .is_ok()
+                    && &hdr[0..4] == b"\x7fELF"
+                    && hdr[18] == 0x3e
+                    && hdr[19] == 0x00
+            }
+            && Path::new("/usr/bin/FEX").is_file()
+        {
+            // On arm64 Linux with FEX, wrap x86_64 clients. Use `userpages 4k` when Aurora's
+            // per-process 4K page launcher is present (16K/64K kernels); otherwise run FEX directly.
+            let mut c = if Path::new("/usr/bin/userpages").is_file() {
+                let mut c = Command::new("/usr/bin/userpages");
+                c.arg("4k").arg("FEX");
+                c
+            } else {
+                Command::new("/usr/bin/FEX")
+            };
+            c.arg(&exe_path);
+            c
         } else {
             Command::new(&exe_path)
         };
+        if local_dev.is_none() {
+            cmd.current_dir(&cfg.data_dir);
+        }
         cmd.arg("--server")
             .arg(&cfg.server_url)
             .arg("--token")

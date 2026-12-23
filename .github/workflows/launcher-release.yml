@@ -23,6 +23,8 @@ jobs:
             plat: windows
           - os: ubuntu-22.04
             plat: linux
+          - os: ubuntu-22.04-arm
+            plat: linux-arm64
           - os: macos-latest
             plat: macos
     runs-on: ${{ matrix.os }}
@@ -55,10 +57,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Install Linux Tauri dependencies
-        if: matrix.plat == 'linux'
+        if: startsWith(matrix.plat, 'linux')
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 
       - name: Stage assets and icons
         run: |

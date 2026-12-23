@@ -5,7 +5,8 @@
 
 For each platform it pairs the updater file with its signature (the .sig next to it that the build made when the signing key was set):
     windows-x86_64   the NSIS installer   *-setup.exe
-    linux-x86_64     the AppImage         *.AppImage
+    linux-x86_64     the AppImage         *_amd64.AppImage
+    linux-aarch64    the AppImage         *_aarch64.AppImage
     darwin-aarch64   the app archive      *.app.tar.gz
 A platform with no signature is left out. With none at all nothing is uploaded and the script exits with status 3 (signing was off);
 the workflow decides what to do with the release. --require-all-platforms rejects a partial signed set before uploading,
@@ -109,7 +110,12 @@ if args.artifacts_dir is not None:
     staged = {release_asset_name(p.name) for p in args.artifacts_dir.rglob("*") if p.is_file()}
     assets = {name: asset for name, asset in assets.items() if release_asset_name(name) in staged}
 version = tag.split("launcher-v", 1)[-1].lstrip("v")
-targets = [("windows-x86_64", "-setup.exe"), ("linux-x86_64", ".AppImage"), ("darwin-aarch64", ".app.tar.gz")]
+targets = [
+    ("windows-x86_64", "-setup.exe"),
+    ("linux-x86_64", "_amd64.AppImage"),
+    ("linux-aarch64", "_aarch64.AppImage"),
+    ("darwin-aarch64", ".app.tar.gz"),
+]
 platforms = {}
 for key, suffix in targets:
     for name in sorted(assets):

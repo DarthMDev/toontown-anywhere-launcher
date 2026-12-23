@@ -14,7 +14,8 @@ from unittest import mock
 SCRIPT = Path(__file__).resolve().parents[1] / "tools/make_latest_json.py"
 TARGETS = {
     "windows-x86_64": "Launcher 0.2.0-setup.exe",
-    "linux-x86_64": "Launcher_0.2.0.AppImage",
+    "linux-x86_64": "Launcher_0.2.0_amd64.AppImage",
+    "linux-aarch64": "Launcher_0.2.0_aarch64.AppImage",
     "darwin-aarch64": "Launcher.app.tar.gz",
 }
 
@@ -138,6 +139,7 @@ class UpdaterManifestTests(unittest.TestCase):
         spaced_targets = {
             "windows-x86_64": "Toontown Anywhere_0.2.1_x64-setup.exe",
             "linux-x86_64": "Toontown Anywhere_0.2.1_amd64.AppImage",
+            "linux-aarch64": "Toontown Anywhere_0.2.1_aarch64.AppImage",
             "darwin-aarch64": "Toontown Anywhere.app.tar.gz",
         }
         assets = []

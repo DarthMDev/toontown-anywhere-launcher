@@ -219,7 +219,7 @@ class StagedReleaseTests(unittest.TestCase):
             staged.mkdir()
             assets = [{"name": "latest.json", "id": 10}] if retained_manifest else []
             if signed:
-                for name in ("Launcher-setup.exe", "Launcher.AppImage", "Launcher.app.tar.gz"):
+                for name in ("Launcher-setup.exe", "Launcher_amd64.AppImage", "Launcher_aarch64.AppImage", "Launcher.app.tar.gz"):
                     for suffix in ("", ".sig"):
                         (staged / (name + suffix)).write_text("current build")
                         assets.append({"name": name + suffix, "id": len(assets) + 20})
