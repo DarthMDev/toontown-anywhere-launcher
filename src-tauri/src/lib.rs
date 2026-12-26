@@ -85,6 +85,8 @@ fn current_platform() -> &'static str {
         } else {
             "macos-x64"
         }
+    } else if cfg!(target_arch = "aarch64") {
+        "linux-arm64"
     } else {
         "linux64"
     }
